@@ -167,7 +167,7 @@ fun SearchScreen(vm: AppViewModel) {
 @Composable
 private fun GenreBrowser(vm: AppViewModel) {
     val ui = LocalUi.current
-    val loaded = rememberLoad("genres") { vm.api().genres().distinctBy { it.name.lowercase() }.sortedByDescending { it.albumCount } }
+    val loaded = rememberLoad("genres", cache = "genres") { vm.api().genres().distinctBy { it.name.lowercase() }.sortedByDescending { it.albumCount } }
     when (val s = loaded.state) {
         is Load.Loading -> Unit
         is Load.Failed -> EmptyBox("Search your Navidrome library.")

@@ -63,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -137,7 +138,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (login.value == null) return
         player.connect()
         if (serverInfo.value == null) refreshServerInfo()
-        syncDownloads()
+        // Favourites to download: looked at every few minutes, not on every return to the app
+        // (starring a song downloads it straight away anyway).
+        val now = System.currentTimeMillis()
+        if (now - lastDownloadSync > DOWNLOAD_SYNC_MS) {
+            lastDownloadSync = now
+            syncDownloads()
+        }
         emptyOldTrash()
         moveWaitingSongs()
         if (settings.value.autoUpdate && !checkedForUpdate) {
@@ -147,6 +154,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var checkedForUpdate = false
+    private var lastDownloadSync = 0L
 
     // --- offline downloads -------------------------------------------------------------------
 
@@ -927,6 +935,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- favourites ------------------------------------------------------------------------
 
+    private var starredCall: Pair<Long, Deferred<app.navimuse.net.Starred>>? = null
+
+    /**
+     * Your favourites (songs, albums, artists). Home asks for them from up to three rows at once:
+     * they share one request, and a result a few seconds old.
+     */
+    suspend fun starredShared(): app.navimuse.net.Starred {
+        val now = System.currentTimeMillis()
+        val call = synchronized(this) {
+            starredCall?.takeIf { (at, d) -> now - at < STARRED_SHARE_MS && !(d.isCompleted && d.getCompletionExceptionOrNull() != null) }?.second
+                ?: viewModelScope.async { api().starred() }.also { starredCall = now to it }
+        }
+        return call.await()
+    }
+
     fun isStarred(id: String, fallback: Boolean): Boolean = _stars.value[id] ?: fallback
 
     fun setStar(id: String, kind: SubsonicClient.StarKind, starred: Boolean) {
@@ -935,6 +958,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         action {
             try {
                 if (starred) api().star(id, kind) else api().unstar(id, kind)
+                // The next look at your favourites asks the server again.
+                synchronized(this@AppViewModel) { starredCall = null }
                 if (starred && kind == SubsonicClient.StarKind.SONG && settings.value.autoDownloadFavourites) runCatching { app.syncAutoDownloads() }
             } catch (e: Exception) {
                 _stars.update { it + (id to !starred) }
@@ -1099,6 +1124,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** How long one favourites request is shared (see starredShared). */
+        private const val STARRED_SHARE_MS = 10_000L
+        /** How often coming back to the app looks for favourites to download. */
+        private const val DOWNLOAD_SYNC_MS = 10 * 60_000L
         /** The playlist "Save for later" adds songs to. */
         const val SAVED_FOR_LATER = "Saved for later"
 

@@ -1,0 +1,4 @@
+# NaviMuse's own code is compiled ahead of time when the app is installed (ProfileInstaller does it
+# for sideloaded installs), so the first screens open and scroll without warming up first.
+HSPLapp/navimuse/**;->**(**)**
+Lapp/navimuse/**;

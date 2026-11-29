@@ -130,6 +130,8 @@ class NaviMuseApp : Application() {
 
     fun saveLogin(baseUrl: String, username: String, password: String) {
         store.saveServer(baseUrl, username, password)
+        // Pages kept from another server (or sign-in) mustn't show.
+        app.navimuse.ui.components.LoadCache.clear()
         _login.value = store.server()
     }
 
@@ -139,6 +141,7 @@ class NaviMuseApp : Application() {
         Downloads.removeAll(this)
         Dolby.clear()
         store.clearServer()
+        app.navimuse.ui.components.LoadCache.clear()
         _login.value = null
         _serverInfo.value = null
     }

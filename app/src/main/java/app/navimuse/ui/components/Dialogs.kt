@@ -56,7 +56,7 @@ import kotlinx.coroutines.delay
 fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit, onNew: () -> Unit) {
     val vm = LocalUi.current.vm
     val version by vm.playlistsVersion.collectAsState()
-    val loaded = rememberLoad(version) { vm.ownPlaylists() }
+    val loaded = rememberLoad(version, cache = "own-playlists", freshMs = 0) { vm.ownPlaylists() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (songs.size == 1) "Add \"${songs[0].title}\" to…" else "Add ${songs.size} songs to…", maxLines = 2, overflow = TextOverflow.Ellipsis) },

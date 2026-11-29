@@ -90,7 +90,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun CollectionScreen(vm: AppViewModel) {
     val ui = LocalUi.current
-    val recent = rememberLoad("collection-recent") { vm.api().albumList(AlbumListType.RECENT, 12) }
+    val recent = rememberLoad("collection-recent", cache = "collection", freshMs = 0) { vm.api().albumList(AlbumListType.RECENT, 12) }
     val appStyle by vm.appStyle.collectAsState()
     val settings by vm.settings.collectAsState()
     val look = settings.look
@@ -197,7 +197,7 @@ fun CollectionAlbumsScreen(vm: AppViewModel, onBack: () -> Unit) {
 @Composable
 fun CollectionArtistsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ui = LocalUi.current
-    val loaded = rememberLoad("artists") { vm.api().artists() }
+    val loaded = rememberLoad("artists", cache = "collection") { vm.api().artists() }
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar("Artists", solid = true, onBack = onBack)
         LoadBox(loaded) { artists ->
@@ -216,7 +216,7 @@ fun CollectionArtistsScreen(vm: AppViewModel, onBack: () -> Unit) {
 fun CollectionPlaylistsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ui = LocalUi.current
     val version by vm.playlistsVersion.collectAsState()
-    val loaded = rememberLoad("playlists", version) { vm.api().playlists() }
+    val loaded = rememberLoad("playlists", version, cache = "collection", freshMs = 0) { vm.api().playlists() }
     val deleted by vm.deletedPlaylists.collectAsState()
     var deleting by remember { mutableStateOf<app.navimuse.net.Playlist?>(null) }
     deleting?.let { p ->
@@ -288,7 +288,7 @@ fun FavouritesScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ui = LocalUi.current
     val stars by vm.stars.collectAsState()
     val player by vm.playerState.collectAsState()
-    val loaded = rememberLoad("starred") { vm.api().starred() }
+    val loaded = rememberLoad("starred", cache = "collection", freshMs = 0) { vm.starredShared() }
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar("Favourites", solid = true, onBack = onBack)
         LoadBox(loaded) { starred ->

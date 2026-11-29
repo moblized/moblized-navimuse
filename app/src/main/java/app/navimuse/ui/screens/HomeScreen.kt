@@ -71,6 +71,7 @@ import app.navimuse.ui.components.ErrorBox
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.InfoCard
 import app.navimuse.ui.components.Load
+import app.navimuse.ui.components.LoadCache
 import app.navimuse.ui.components.LocalUi
 import app.navimuse.ui.components.PageHeader
 import app.navimuse.ui.components.SectionHeader
@@ -204,11 +205,11 @@ private fun StyleRow(vm: AppViewModel, style: AppStyle?, row: HomeRow) {
                 under = if (moods) ({ MoodShelf(Modifier.padding(bottom = 16.dp)) }) else null,
             ) { vm.api().albumList(AlbumListType.RANDOM, row.count) }
         }
-        HomeSource.FAVOURITE_ALBUMS -> StyleAlbums(vm, title, row, AlbumListType.STARRED) { vm.api().starred().albums.take(row.count) }
+        HomeSource.FAVOURITE_ALBUMS -> StyleAlbums(vm, title, row, AlbumListType.STARRED) { vm.starredShared().albums.take(row.count) }
         HomeSource.RANDOM_SONGS -> StyleSongs(vm, title, row) { vm.api().randomSongs(row.count.coerceAtMost(50)) }
-        HomeSource.FAVOURITE_SONGS -> StyleSongs(vm, title, row) { vm.api().starred().songs.take(row.count) }
+        HomeSource.FAVOURITE_SONGS -> StyleSongs(vm, title, row) { vm.starredShared().songs.take(row.count) }
         HomeSource.FAVOURITE_ARTISTS -> {
-            val loaded = rememberLoad("style-artists") { vm.api().starred().artists.take(row.count) }
+            val loaded = rememberLoad("style-artists", row.count, cache = "home", freshMs = 0) { vm.starredShared().artists.take(row.count) }
             val artists = loaded.value.orEmpty()
             if (artists.isNotEmpty()) {
                 title?.let { SectionHeader(it) }
@@ -219,7 +220,7 @@ private fun StyleRow(vm: AppViewModel, style: AppStyle?, row: HomeRow) {
         }
         HomeSource.PLAYLISTS -> {
             val version by vm.playlistsVersion.collectAsState()
-            val loaded = rememberLoad("style-playlists", version) { vm.api().playlists().take(row.count) }
+            val loaded = rememberLoad("style-playlists", version, row.count, cache = "home", freshMs = 0) { vm.api().playlists().take(row.count) }
             val playlists = loaded.value.orEmpty()
             if (playlists.isNotEmpty()) {
                 title?.let { SectionHeader(it, action = "View all") { ui.navigate(Route.Playlists) } }
@@ -242,7 +243,8 @@ private fun StyleAlbums(
     load: suspend () -> List<Album>,
 ) {
     val ui = LocalUi.current
-    val loaded = rememberLoad("style-${row.source}", row.count) { load() }
+    // Shown at once when you come back to Home; random albums stay the same for a few minutes.
+    val loaded = rememberLoad("style-${row.source}", row.count, cache = "home", freshMs = if (type == AlbumListType.RANDOM) LoadCache.FRESH_MS else 0) { load() }
     val s = loaded.state
     if (s is Load.Ok && s.value.isEmpty()) {
         // No albums, but [under] (Discover's moods) still shows.
@@ -276,7 +278,7 @@ private fun StyleAlbums(
 
 @Composable
 private fun StyleSongs(vm: AppViewModel, title: String?, row: HomeRow, load: suspend () -> List<app.navimuse.net.Song>) {
-    val loaded = rememberLoad("style-${row.source}", row.count) { load() }
+    val loaded = rememberLoad("style-${row.source}", row.count, cache = "home", freshMs = if (row.source == HomeSource.RANDOM_SONGS) LoadCache.FRESH_MS else 0) { load() }
     val songs = loaded.value.orEmpty()
     if (songs.isEmpty()) return
     title?.let { SectionHeader(it) }
@@ -335,7 +337,7 @@ fun openShortcut(vm: AppViewModel, ui: app.navimuse.ui.components.UiActions, sc:
 @Composable
 private fun MixesForYou(vm: AppViewModel) {
     val ui = LocalUi.current
-    val loaded = rememberLoad("mixes") {
+    val loaded = rememberLoad("mixes", cache = "home") {
         vm.api().albumList(AlbumListType.FREQUENT, 10).ifEmpty { vm.api().albumList(AlbumListType.RANDOM, 10) }
     }
     SectionHeader("Your Instant Mixes")
