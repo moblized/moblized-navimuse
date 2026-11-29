@@ -47,6 +47,19 @@ object Downloads {
 
     fun isDownloaded(songId: String): Boolean = _items.value[songId]?.state == State.DONE
 
+    private val _wontDownload = MutableStateFlow<Map<String, Song>>(emptyMap())
+
+    /**
+     * Songs asked for (favourites, playlists, albums) that won't download: Navidrome can't open
+     * their files, and no other copy in the library plays (see DownloadPlan). Since the app opened.
+     */
+    val wontDownload: StateFlow<Map<String, Song>> = _wontDownload.asStateFlow()
+
+    /** Notes [plan]'s songs that won't download, and forgets the ones that are fine now. */
+    fun note(plan: DownloadPlan.Plan) {
+        _wontDownload.update { m -> (m - plan.fine.toSet()) + plan.wontDownload.associateBy { it.id } }
+    }
+
     @Volatile private var cache: SimpleCache? = null
 
     fun cache(context: Context): SimpleCache = cache ?: synchronized(this) {

@@ -18,6 +18,7 @@ import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
 import app.navimuse.data.PlayableCopy
+import app.navimuse.data.SongCopies
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
@@ -161,16 +162,55 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun waitingForWifi(): Boolean = settings.value.downloadWifiOnly && !Streaming.unmetered(app)
 
-    /** Saves songs on the phone for offline play. */
+    val wontDownload: StateFlow<Map<String, Song>> = Downloads.wontDownload
+
+    /**
+     * Saves songs on the phone for offline play. A song whose file won't play is swapped for
+     * another copy that does; one with no such copy is left out (see DownloadPlan).
+     */
     fun download(songs: List<Song>) {
         val api = app.api() ?: return
-        val n = Downloads.add(app, api, songs, app::downloadBitrateFor)
-        val what = when (n) {
-            0 -> "Already on this phone"
-            1 -> "Downloading 1 song"
-            else -> "Downloading $n songs"
+        viewModelScope.launch {
+            val ready = try {
+                app.downloadable(api, songs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                songs
+            }
+            val n = Downloads.add(app, api, ready, app::downloadBitrateFor)
+            val wont = songs.count { it.id in Downloads.wontDownload.value }
+            val what = when (n) {
+                0 -> if (wont > 0) "Nothing to download" else "Already on this phone"
+                1 -> "Downloading 1 song"
+                else -> "Downloading $n songs"
+            }
+            val note = when (wont) {
+                0 -> ""
+                1 -> ". 1 won't download: Navidrome can't open its file, and no other copy plays"
+                else -> ". $wont won't download: Navidrome can't open their files, and no other copy plays"
+            }
+            say((if (n > 0 && waitingForWifi()) "$what when you're on Wi-Fi" else what) + note)
         }
-        say(if (n > 0 && waitingForWifi()) "$what when you're on Wi-Fi" else what)
+    }
+
+    /**
+     * Looks again at downloads that failed: one whose file won't play is swapped for another copy
+     * that does (or set apart as won't download); the rest are tried again. For the Downloads page.
+     */
+    fun retryFailedDownloads() {
+        val api = app.api() ?: return
+        val failed = Downloads.items.value.values.filter { it.state == Downloads.State.FAILED }.map { it.song }
+        if (failed.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                Downloads.add(app, api, app.downloadable(api, failed), app::downloadBitrateFor)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Can't reach the server: they stay as they are.
+            }
+        }
     }
 
     /** Deletes the phone's copies. Nothing on the server changes. */
@@ -613,8 +653,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** A check that means the song's file isn't there (or can't be read): a ghost song. */
-    private fun StreamCheck.ghostly(): Boolean =
-        this == StreamCheck.Empty || (this is StreamCheck.Refused && songOnly)
+    private fun StreamCheck.ghostly(): Boolean = SongCopies.ghostly(this)
 
     // --- duplicates, and moving songs to the Trash on the NAS -------------------------------
 
@@ -904,7 +943,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // get in; when one won't, the next copy in your library is tried (see PlayableCopy).
         wanted.indices.chunked(6).forEach { batch ->
             val outcomes = coroutineScope {
-                batch.map { i -> async { i to findPlayable(wanted[i]) } }.awaitAll()
+                batch.map { i -> async { i to SongCopies.find(app.http, api(), wanted[i]) } }.awaitAll()
             }
             GhostSongs.markAll(outcomes.flatMap { it.second.wontPlay }.distinctBy { it.first.id })
             for ((i, outcome) in outcomes) {
@@ -922,34 +961,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             done = batch.last() + 1
             report()
         }
-    }
-
-    /**
-     * Your library's copy of [w] that plays, if it has one (see SongMatch and PlayableCopy). Songs
-     * you deleted (waiting for the Trash, or for Navidrome to drop them) are never picked.
-     */
-    private suspend fun findPlayable(w: WantedSong): PlayableCopy.Outcome {
-        suspend fun look(q: String, n: Int, want: WantedSong): List<Song> {
-            if (q.isBlank()) return emptyList()
-            val hits = runCatching { api().search(q, songs = n, albums = 0, artists = 0).songs }.getOrDefault(emptyList())
-            return SongMatch.ranked(want, hits)
-        }
-        val searches = buildList<suspend () -> List<Song>> {
-            add { look(SongMatch.query(w), 10, w) }
-            // The title alone: the artist may be written differently, and it finds more copies.
-            add { look(SongMatch.plain(w.title), 25, w) }
-            // A pasted "Title - Artist", the other way round.
-            w.artists.singleOrNull()?.let { a ->
-                val flipped = WantedSong(a, listOf(w.title), w.durationSec)
-                add { look(SongMatch.query(flipped), 10, flipped) }
-            }
-        }
-        return PlayableCopy.find(
-            searches,
-            skip = { s -> TrashQueue.has(s.id) || GhostSongs.all.value[s.id]?.removed == true },
-            knownGhost = GhostSongs::isGhost,
-            whyNot = { s -> runCatching { probe(s.id) }.getOrNull()?.takeIf { it.ghostly() }?.let(SongTrouble::reason) },
-        )
     }
 
     suspend fun searchSongs(query: String): List<Song> = api().search(query, songs = 25, albums = 0, artists = 0).songs
