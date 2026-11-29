@@ -37,6 +37,7 @@ import app.navimuse.NaviMuseApp
 import app.navimuse.net.AlbumListType
 import app.navimuse.net.Song
 import app.navimuse.net.SubsonicClient
+import app.navimuse.watch.WatchNowPlaying
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -58,7 +59,7 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private var scrobbler: Scrobbler? = null
     private var preloader: AutoCacher? = null
-    private var watch: app.navimuse.watch.WatchNowPlaying? = null
+    private var watch: WatchNowPlaying? = null
     private lateinit var player: ExoPlayer
     private lateinit var memory: QueueMemory
 
@@ -102,7 +103,7 @@ class PlaybackService : MediaLibraryService() {
         scrobbler = Scrobbler(player, scope, app).also { it.start() }
         preloader = AutoCacher(player, scope, app).also { it.start() }
         // The watch app's "now playing" (if a watch with NaviMuse is paired).
-        watch = app.navimuse.watch.WatchNowPlaying(app, player, ::currentStarred).also { it.start() }
+        watch = WatchNowPlaying(app, player, ::currentStarred).also { it.start() }
         openEffects(player.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
