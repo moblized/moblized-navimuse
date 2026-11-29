@@ -66,7 +66,8 @@ object Updater {
         val code = tag.substringAfterLast('.').toIntOrNull() ?: return null
         val assets = o.optJSONArray("assets") ?: return null
         val apk = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-            .firstOrNull { it.optString("name").endsWith(".apk") }
+            // The phone app, not the watch app published beside it (navimuse-watch-1.0.N.apk).
+            .firstOrNull { it.optString("name").let { n -> n.endsWith(".apk") && !n.contains("watch") } }
             ?.optString("browser_download_url")
             ?.takeIf { it.startsWith("https://") }
             ?: return null

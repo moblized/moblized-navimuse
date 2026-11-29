@@ -99,6 +99,12 @@ class PlayerConnection(private val app: NaviMuseApp) {
         c.sendCustomCommand(SessionCommand(PlaybackService.ACTION_SET_STARRED, android.os.Bundle.EMPTY), args)
     }
 
+    /** Favourites the song playing, or takes it out (as the notification's heart does). */
+    fun toggleFavourite() = withController { it.sendCustomCommand(PlaybackService.FAVOURITE, android.os.Bundle.EMPTY) }
+
+    /** Radio: an Instant Mix from the song playing. */
+    fun startRadio() = withController { it.sendCustomCommand(PlaybackService.RADIO, android.os.Bundle.EMPTY) }
+
     private fun withController(action: (MediaController) -> Unit) {
         val c = controller
         if (c != null) action(c) else {

@@ -35,6 +35,7 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/navimuse-1.0.${{ github.run_number }}.apk"
+          cp wear/build/outputs/apk/release/wear-release.apk "out/navimuse-watch-1.0.${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -52,6 +53,7 @@ jobs:
           range=${previous:+$previous..}HEAD
           git log "$range" --format='### %s%n%n%b' | sed '/^Co-Authored-By:/d;/^Claude-Session:/d' > notes.md
           printf '\n---\n**Install:** on your phone, download `navimuse-%s.apk` below and open it. It installs over any earlier version and keeps your login.\n' "$version" >> notes.md
+          printf '\n**Watch:** `navimuse-watch-%s.apk` is the Wear OS remote. Install it on the watch with adb (see the README); it does not update itself.\n' "$version" >> notes.md
           gh release create "v$version" out/*.apk \
             --title "NaviMuse $version" \
             --notes-file notes.md \

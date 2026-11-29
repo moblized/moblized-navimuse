@@ -58,6 +58,7 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private var scrobbler: Scrobbler? = null
     private var preloader: AutoCacher? = null
+    private var watch: app.navimuse.watch.WatchNowPlaying? = null
     private lateinit var player: ExoPlayer
     private lateinit var memory: QueueMemory
 
@@ -100,6 +101,8 @@ class PlaybackService : MediaLibraryService() {
 
         scrobbler = Scrobbler(player, scope, app).also { it.start() }
         preloader = AutoCacher(player, scope, app).also { it.start() }
+        // The watch app's "now playing" (if a watch with NaviMuse is paired).
+        watch = app.navimuse.watch.WatchNowPlaying(app, player, ::currentStarred).also { it.start() }
         openEffects(player.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -423,6 +426,7 @@ class PlaybackService : MediaLibraryService() {
         memory.save(player)
         scrobbler?.stop()
         preloader?.stop()
+        watch?.stop()
         session?.release()
         session = null
         player.release()
@@ -493,6 +497,8 @@ class PlaybackService : MediaLibraryService() {
             player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build())
         }
         refreshButtons()
+        // The watch's heart too.
+        watch?.publish()
     }
 
     private fun toggleFavourite() {
@@ -758,9 +764,11 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         /** Sent by the app when a song is (un)favourited there. Args: "id", "starred". */
         const val ACTION_SET_STARRED = "app.navimuse.SET_STARRED"
-        private val FAVOURITE = SessionCommand("app.navimuse.FAVOURITE", Bundle.EMPTY)
+        /** Favourites the song playing, or takes it out (the heart in the notification and on the watch). */
+        val FAVOURITE = SessionCommand("app.navimuse.FAVOURITE", Bundle.EMPTY)
         private val SHUFFLE = SessionCommand("app.navimuse.SHUFFLE", Bundle.EMPTY)
         private val REPEAT = SessionCommand("app.navimuse.REPEAT", Bundle.EMPTY)
-        private val RADIO = SessionCommand("app.navimuse.RADIO", Bundle.EMPTY)
+        /** Radio: an Instant Mix from the song playing. */
+        val RADIO = SessionCommand("app.navimuse.RADIO", Bundle.EMPTY)
     }
 }

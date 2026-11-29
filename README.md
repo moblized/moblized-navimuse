@@ -27,6 +27,7 @@ An Android music player for **Navidrome** with **AudioMuse-AI** mixes, built so 
 - **Delete songs (to a Trash you can undo for 30 days):** Navidrome can't delete files, so NaviMuse uses your music share on the NAS (Settings → General → Music folder (SMB); Test checks it finds your songs). "Move to Trash" in any song's menu moves the file into a `_Trash` folder in the music folder, at the same place inside it, with an empty `.ndignore` so Navidrome doesn't list it, then asks Navidrome for a quick scan. Settings → Playback → Trash shows each song with the days it has left, and puts songs back. After 30 days in the Trash a song is deleted for good (when the app next opens; turn that off under Music folder to keep everything until you empty `_Trash` yourself). Your share is only reachable at home, so a song you delete while away is hidden at once and waits under "Waiting for home Wi-Fi" on the Trash page (Keep cancels it); its file moves the next time the phone reaches the NAS: as soon as it joins Wi-Fi while NaviMuse is running (playing in the background counts), when you open the app at home, or by a check that runs on Wi-Fi every 15 minutes or so with the app closed. A notification says when it's done.
 - **Songs that won't play:** when a song stops, the app first looks at what your server is sending. If Navidrome can't open the song's file (moved, renamed or deleted since its last scan), you get a note saying so and the queue moves on. If the phone can't play the format, the song switches by itself to one that plays (the original file, MP3, a lower bitrate), and the app remembers what worked.
 - **Android Auto:** tabs for Mixes, Recently added, Playlists and Favourites, an "Instant Mix from what's playing" button, and voice search ("play … on NaviMuse").
+- **Smartwatch (Wear OS):** a NaviMuse app for the watch that works as a remote for the phone. It shows what's playing with its cover and a progress ring around the edge; it has play/pause, skip, favourite and "radio from this song" buttons, and the crown turns the volume. From the watch's Library you can shuffle your favourites, play or shuffle a playlist, or play an album you played or added lately. The music plays on the phone (and its headphones or speaker). The watch needs to be paired with the phone and NaviMuse installed on both.
 - **Streaming quality** can be set separately for Wi-Fi and mobile data (original, 320, 192 or 128 kbps).
 - **Home-screen icon** switches to its dark version when the app is in dark mode.
 
@@ -77,6 +78,24 @@ An app on your phone can't control what AudioMuse-AI does on the server, so chec
 
 For **Android Auto** with a sideloaded app: in the Android Auto settings on your phone, tap *Version* about ten times to turn on developer mode. Then, from the ⋮ menu, open *Developer settings* and turn on **Unknown sources**.
 
+### On your watch
+
+The watch app is `navimuse-watch-1.0.N.apk` on the same release. Install it on the watch with `adb`, once; it doesn't update itself, so install it again only when the release notes mention a watch change. Use the phone app from the same release or newer (the two apps share one signing key, which is what lets them talk).
+
+1. On the watch: open Settings → System → About (the build number may be under Versions or Software info), then tap **Build number** seven times to turn on developer options.
+2. Settings → Developer options: turn on **ADB debugging** and **Wireless debugging** (the watch and the computer need the same Wi-Fi). Tap **Pair new device**; it shows an address and a pairing code.
+3. On the computer:
+
+   ```sh
+   adb pair 192.168.1.50:41234        # the pairing address and code from the watch
+   adb connect 192.168.1.50:5555      # the address shown under Wireless debugging
+   adb install navimuse-watch-1.0.N.apk
+   ```
+
+4. Open NaviMuse from the watch's app list. Turn Wireless debugging off again afterwards; it drains the battery.
+
+Without a computer, a phone app that installs over wireless debugging (for example Bugjaeger or Wear Installer 2) does the same thing.
+
 ## Connecting
 
 - **Navidrome:** use the address you open Navidrome with in a browser (for example `http://192.168.1.10:4533`), plus your username and password. Only `md5(password + random salt)` is sent; your password never is. It's stored encrypted with the phone's hardware keystore.
@@ -95,6 +114,8 @@ To build it yourself, you need the JDK 17 and the Android SDK:
 ```sh
 ./gradlew testDebugUnitTest assembleRelease
 ```
+
+That builds both apps: the phone app in `app/` and the watch app in `wear/`. The file `WatchProtocol.kt` (what the two say to each other) is in both; a test checks the copies match.
 
 Built with Kotlin, Jetpack Compose (Material 3), Media3 (ExoPlayer, MediaLibraryService and offline downloads), OkHttp, Coil and WorkManager. Requires Android 8.0 or newer.
 
