@@ -331,9 +331,13 @@ private val favourites = AppViewModel.PlaySource("Favourites", Route.Favourites)
 /** Everything saved on the phone, playable with no connection. */
 @Composable
 fun DownloadsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    val ui = LocalUi.current
     val downloads by vm.downloads.collectAsState()
+    val wontDownload by vm.wontDownload.collectAsState()
     val settings by vm.settings.collectAsState()
     val player by vm.playerState.collectAsState()
+    // Downloads that failed: another copy for a song whose file won't play, or another try.
+    LaunchedEffect(Unit) { vm.retryFailedDownloads() }
     val items = downloads.values.toList()
     val done = items.filter { it.state == Downloads.State.DONE }.map { it.song }
     val pending = items.filter { it.state != Downloads.State.DONE }
@@ -397,8 +401,30 @@ fun DownloadsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 }
             }
+            if (wontDownload.isNotEmpty()) {
+                item { SectionHeader("Won't download (${wontDownload.size})") }
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Navidrome lists these but can't open their files, and no other copy in your library plays, so they aren't downloaded. A full scan in Navidrome usually sorts them out.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ActionPill("Ghost songs", Icons.Filled.ChevronRight) { ui.navigate(Route.GhostSongs) }
+                    }
+                }
+                items(wontDownload.values.toList(), key = { "w-${it.id}" }) { song ->
+                    Text(
+                        "${song.title} – ${song.artist}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
             if (done.isNotEmpty()) item { SectionHeader("On this phone") }
-            if (items.isEmpty()) {
+            if (items.isEmpty() && wontDownload.isEmpty()) {
                 item { EmptyBox("Nothing downloaded yet. Tap the download button on an album or playlist to play it without a connection.") }
             }
             itemsIndexed(done, key = { _, s -> "d-${s.id}" }) { i, s ->
