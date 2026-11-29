@@ -80,6 +80,11 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                             Text(
                                 if (p.finished) {
                                     "Found ${p.found.size} of ${p.total} songs in your library" +
+                                        when (p.otherCopies) {
+                                            0 -> ""
+                                            1 -> " (1 from another copy, as the first one won't play)"
+                                            else -> " (${p.otherCopies} from other copies, as the first ones won't play)"
+                                        } +
                                         when (p.missing.size) {
                                             0 -> ""
                                             1 -> "; 1 isn't in it"
@@ -126,7 +131,7 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                         item { SectionHeader("In your library, but won't play (${p.unplayable.size})") }
                         item {
                             Text(
-                                "Navidrome lists these but can't open their files, so they're left out. They're on the Ghost songs page now.",
+                                "Navidrome lists these but can't open their files, and no other copy in your library plays, so they're left out. They're on the Ghost songs page now.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 16.dp),

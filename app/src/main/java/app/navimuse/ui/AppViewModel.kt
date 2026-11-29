@@ -17,6 +17,7 @@ import app.navimuse.playback.SongTrouble
 import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
+import app.navimuse.data.PlayableCopy
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
@@ -846,8 +847,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val done: Int,
         val found: List<Song>,
         val missing: List<WantedSong>,
-        /** In your library, but its file won't play (a ghost song): left out of the playlist. */
+        /** In your library, but no copy of it plays (ghost songs): left out of the playlist. */
         val unplayable: List<Song> = emptyList(),
+        /** Songs found that came from another copy, because the best match won't play. */
+        val otherCopies: Int = 0,
     ) {
         val finished: Boolean get() = done >= total
     }
@@ -880,6 +883,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (wanted.isEmpty()) throw IllegalStateException("No songs came back from that. Check the link or the list.")
         val results = arrayOfNulls<Song>(wanted.size)
         val wontPlay = arrayOfNulls<Song>(wanted.size)
+        val fromOtherCopy = BooleanArray(wanted.size)
         var done = 0
         fun report() = onProgress(
             ImportProgress(
@@ -889,47 +893,61 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 (0 until done).mapNotNull { results[it] },
                 (0 until done).filter { results[it] == null && wontPlay[it] == null }.map { wanted[it] },
                 (0 until done).mapNotNull { wontPlay[it] },
+                (0 until done).count { fromOtherCopy[it] },
             ),
         )
         report()
-        // A few searches at a time, so a long playlist is quick without crowding the server. Each
-        // song found is tried (the first byte of its file), so only songs that play get in.
+        // A few songs at a time, so a long playlist is quick without crowding the server. Each
+        // match is tried (the first byte of its file) before it counts, so only songs that play
+        // get in; when one won't, the next copy in your library is tried (see PlayableCopy).
         wanted.indices.chunked(6).forEach { batch ->
-            coroutineScope {
-                batch.map { i ->
-                    async<Triple<Int, Song?, Song?>> {
-                        val song = findInLibrary(wanted[i]) ?: return@async Triple(i, null, null)
-                        val check = runCatching { probe(song.id) }.getOrNull()
-                        if (check != null && check.ghostly()) {
-                            GhostSongs.mark(song, SongTrouble.reason(check))
-                            Triple(i, null, song)
-                        } else {
-                            Triple(i, song, null)
-                        }
+            val outcomes = coroutineScope {
+                batch.map { i -> async { i to findPlayable(wanted[i]) } }.awaitAll()
+            }
+            GhostSongs.markAll(outcomes.flatMap { it.second.wontPlay }.distinctBy { it.first.id })
+            for ((i, outcome) in outcomes) {
+                when (val pick = outcome.pick) {
+                    is PlayableCopy.Pick.Plays -> {
+                        results[i] = pick.song
+                        fromOtherCopy[i] = pick.otherCopy
+                        // A ghost song that plays again: its file came back.
+                        GhostSongs.clear(pick.song.id)
                     }
-                }.awaitAll()
-            }.forEach { (i, song, ghost) ->
-                results[i] = song
-                wontPlay[i] = ghost
+                    is PlayableCopy.Pick.WontPlay -> wontPlay[i] = pick.song
+                    PlayableCopy.Pick.Missing -> {}
+                }
             }
             done = batch.last() + 1
             report()
         }
     }
 
-    /** Your library's copy of [w], if it has one (see SongMatch). */
-    private suspend fun findInLibrary(w: WantedSong): Song? {
-        suspend fun look(q: String, n: Int, want: WantedSong): Song? {
-            if (q.isBlank()) return null
+    /**
+     * Your library's copy of [w] that plays, if it has one (see SongMatch and PlayableCopy). Songs
+     * you deleted (waiting for the Trash, or for Navidrome to drop them) are never picked.
+     */
+    private suspend fun findPlayable(w: WantedSong): PlayableCopy.Outcome {
+        suspend fun look(q: String, n: Int, want: WantedSong): List<Song> {
+            if (q.isBlank()) return emptyList()
             val hits = runCatching { api().search(q, songs = n, albums = 0, artists = 0).songs }.getOrDefault(emptyList())
-            // A ghost song (see GhostSongs) doesn't count as having it.
-            return SongMatch.best(want, GhostSongs.playable(hits))
+            return SongMatch.ranked(want, hits)
         }
-        return look(SongMatch.query(w), 10, w)
-            // The title alone: the artist may be written differently.
-            ?: look(SongMatch.plain(w.title), 25, w)
+        val searches = buildList<suspend () -> List<Song>> {
+            add { look(SongMatch.query(w), 10, w) }
+            // The title alone: the artist may be written differently, and it finds more copies.
+            add { look(SongMatch.plain(w.title), 25, w) }
             // A pasted "Title - Artist", the other way round.
-            ?: w.artists.singleOrNull()?.let { a -> WantedSong(a, listOf(w.title), w.durationSec).let { look(SongMatch.query(it), 10, it) } }
+            w.artists.singleOrNull()?.let { a ->
+                val flipped = WantedSong(a, listOf(w.title), w.durationSec)
+                add { look(SongMatch.query(flipped), 10, flipped) }
+            }
+        }
+        return PlayableCopy.find(
+            searches,
+            skip = { s -> TrashQueue.has(s.id) || GhostSongs.all.value[s.id]?.removed == true },
+            knownGhost = GhostSongs::isGhost,
+            whyNot = { s -> runCatching { probe(s.id) }.getOrNull()?.takeIf { it.ghostly() }?.let(SongTrouble::reason) },
+        )
     }
 
     suspend fun searchSongs(query: String): List<Song> = api().search(query, songs = 25, albums = 0, artists = 0).songs
