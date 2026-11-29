@@ -89,7 +89,6 @@ import app.navimuse.ui.screens.DownloadsScreen
 import app.navimuse.ui.screens.FavouritesScreen
 import app.navimuse.ui.screens.GenreScreen
 import app.navimuse.ui.screens.DuplicatesScreen
-import app.navimuse.ui.screens.GhostSongsScreen
 import app.navimuse.ui.screens.TrashScreen
 import app.navimuse.ui.screens.ImportScreen
 import app.navimuse.ui.screens.TitlePlaylistScreen
@@ -128,8 +127,6 @@ sealed interface Route {
     data class TitlePlaylist(val title: String) : Route
     /** An import of a TIDAL playlist or a song list, staged in the view model under [key]. */
     data class ImportPage(val key: String) : Route
-    /** Songs Navidrome lists but can't play (see GhostSongs). */
-    data object GhostSongs : Route
     /** The same song more than once in the library (see Duplicates). */
     data object Duplicates : Route
     /** Songs moved to the Trash on the NAS, to put back. */
@@ -304,7 +301,6 @@ fun AppRoot(vm: AppViewModel) {
                                 is Route.MixPage -> MixScreen(vm, top.seed, onBack)
                                 is Route.TitlePlaylist -> TitlePlaylistScreen(vm, top.title, onBack)
                                 is Route.ImportPage -> ImportScreen(vm, top.key, onBack)
-                                Route.GhostSongs -> GhostSongsScreen(vm, onBack)
                                 Route.Duplicates -> DuplicatesScreen(vm, onBack)
                                 Route.Trash -> TrashScreen(vm, onBack)
                                 Route.DeletedPlaylists -> app.navimuse.ui.screens.DeletedPlaylistsScreen(vm, onBack)

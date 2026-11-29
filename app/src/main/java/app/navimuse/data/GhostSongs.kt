@@ -11,14 +11,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Ghost songs: songs Navidrome still lists but can't play, because their files were moved,
- * renamed or deleted since its last scan (or it isn't allowed to read them). They're found when
- * one fails to play, or by looking through the library, and kept here: left out of mixes, radio
- * and queues, marked in lists, and checked again now and then in case the file came back.
- * Delete on the Ghost songs page asks Navidrome for a quick scan, which drops the ones whose files
- * are gone (a file that's still there, but broken, moves to the Trash on the NAS).
+ * Songs you deleted that Navidrome still lists: waiting to move to the Trash ([TrashQueue]),
+ * moved there already, or waiting for Navidrome's next scan to drop them. They're kept here so
+ * they stay out of lists, mixes, radio and queues in the meantime.
  */
 object GhostSongs {
+    /** The start of the reason for a song moved to the Trash: "Moved to the Trash (where)". */
+    const val TRASHED = "Moved to the Trash"
+
     data class Ghost(
         val id: String,
         val title: String,
@@ -95,6 +95,15 @@ object GhostSongs {
         all.filter { (id, g) -> !g.removed && id !in waiting }
 
     fun clearAll() = change { emptyMap() }
+
+    /**
+     * Forgets songs marked only because they wouldn't play (ghost songs, which NaviMuse no longer
+     * looks for). The ones you deleted stay hidden. Needs [TrashQueue] loaded first.
+     */
+    fun forgetFound() {
+        val keep = _all.value.filterValues { g -> g.removed || TrashQueue.has(g.id) || g.reason.startsWith(TRASHED) }
+        if (keep.size != _all.value.size) change { keep }
+    }
 
     private fun change(f: (Map<String, Ghost>) -> Map<String, Ghost>) {
         _all.update(f)

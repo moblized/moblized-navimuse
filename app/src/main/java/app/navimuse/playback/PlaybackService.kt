@@ -141,7 +141,7 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
         })
-        // Ghost songs (see GhostSongs) coming up in a queue are passed over without trying them.
+        // Songs you deleted (see GhostSongs) coming up in a queue are passed over without trying them.
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val id = mediaItem?.mediaId?.let { MediaIds.songIdOf(it) } ?: return
@@ -261,8 +261,7 @@ class PlaybackService : MediaLibraryService() {
                     // The server's trouble, not the phone's: nothing to learn about formats.
                     Convert.giveUp(song.id)
                     val songOnly = check !is StreamCheck.Refused || check.songOnly
-                    // A ghost song: Navidrome lists it but can't play it. Kept out of the way from now on.
-                    if (songOnly) GhostSongs.mark(song, SongTrouble.reason(check))
+                    // Navidrome lists it but can't play it: on to the next song.
                     if (songOnly && player.hasNextMediaItem() && skippedInARow < player.mediaItemCount) {
                         skippedInARow++
                         app.player.notice(SongTrouble.notice(song.title, check, skipped = true))
