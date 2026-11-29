@@ -9,7 +9,7 @@ An Android music player for **Navidrome** with **AudioMuse-AI** mixes, built so 
 - **Symfonium colour themes:** import colour themes made for Symfonium (from [Symfonium Styles](https://styles.symfonium.app/styles?type=color_theme), the Symfonium forum or Catppuccin) or exported from Material Theme Builder. Import the .json file, paste a Symfonium Styles link, or open a downloaded theme with NaviMuse. Symfonium's layout styles, now-playing styles and icon packs describe Symfonium's own screens, so they don't carry over.
 - **Dolby Atmos:** Atmos and surround songs always stream and download as the original file, so the phone's own Dolby decoder plays them. Atmos albums are found by reading a little of one track (Navidrome can't tell an Atmos .m4a from AAC) and get a Dolby Atmos badge. A Sound effects shortcut opens the phone's equalizer and effects (Dolby Atmos on Samsung).
 - **Now playing:** synced lyrics (when your files have them), the audio quality you're actually hearing, queue, Instant Mix and similar songs.
-- **Offline downloads:** download albums and playlists to play without a connection. Downloaded playlists stay in sync, and favourites can download automatically. Wi-Fi only by default. Removing a download only deletes the phone's copy. A song whose file Navidrome can't open (a ghost song) downloads from another copy in your library of the same length; with no such copy, it's listed under Won't download instead of failing again and again.
+- **Offline downloads:** download albums and playlists to play without a connection. Downloaded playlists stay in sync, and favourites can download automatically. Wi-Fi only by default. Removing a download only deletes the phone's copy.
 - **Automatic updates:** the app checks this repo's Releases twice a day, downloads new versions and installs them with one tap.
 - **AudioMuse-AI**, through Navidrome's AudioMuse-AI plugin:
   - **Instant Mix** from any song, album or what's playing. You also get "Instant Mixes for you" on the home screen and a "Surprise mix".
@@ -21,13 +21,13 @@ An Android music player for **Navidrome** with **AudioMuse-AI** mixes, built so 
 - **Keep AudioMuse playlists:** AudioMuse-AI deletes every playlist ending in `_automatic` each time it runs clustering. NaviMuse marks those playlists and can save a normal copy, one at a time or all at once, so the next run leaves them alone.
 - **Playback** keeps going in the background, with notification, lock-screen and Bluetooth controls. Songs start after about a second of audio, the next song is pre-loaded so skips are instant, and every song reuses one connection to your server. Recent audio is cached on the phone (up to 1 GB). The queue comes back after a restart, and plays are reported to Navidrome.
 - **Playlist from a title:** tap New playlist (in Playlists or the Mixes tab), name it in plain words like "Gym", "Rainy Sunday" or "Skillet and friends", and NaviMuse fills it from your library, like Tidal. With AudioMuse-AI connected it picks by how songs sound; without it, from the genres, moods and artists the title names. Take songs out, ask for new picks, then save.
-- **Import from TIDAL:** in Playlists, tap Import and paste a TIDAL playlist link, paste the songs one per line ("Artist - Title"), or pick a CSV a transfer service (TuneMyMusic, Soundiiz) exported from TIDAL. NaviMuse finds each song in your library and tries its file, so only songs that play get in. When a copy won't play, it tries your other copies of the song (on its single, a best-of, a deluxe edition) and uses the first that plays. It shows what's missing (and what's there but no copy plays), and saves the rest as a new playlist. Links need your own free TIDAL developer app (Settings → TIDAL); it reads public playlists only. TIDAL only allows a few requests in a row, so when it says too many requests, NaviMuse waits as long as TIDAL asks and carries on by itself.
+- **Import from TIDAL:** in Playlists, tap Import and paste a TIDAL playlist link, paste the songs one per line ("Artist - Title"), or pick a CSV a transfer service (TuneMyMusic, Soundiiz) exported from TIDAL. NaviMuse finds each song in your library and tries its file, so only songs that play get in. It shows what's missing (and what's there but won't play), and saves the rest as a new playlist. Links need your own free TIDAL developer app (Settings → TIDAL); it reads public playlists only. TIDAL only allows a few requests in a row, so when it says too many requests, NaviMuse waits as long as TIDAL asks and carries on by itself.
 - **Autoplay radio:** when the queue runs out (its last song, a single, or a one-song album), songs like it are added so the music keeps going, with no gap. They show under "Autoplay" in the queue, and "Add to queue" puts your songs before them. Off while repeat is on; turn it off in Settings → Playback.
 - **Duplicates:** Settings → Playback → Duplicates reads your library and groups the same song found more than once: an old entry and its moved copy, two copies of the same file, a single and its album version, or maybe-different versions (different lengths). The copy worth keeping is marked (lossless first, then bit rate, then album over single); play each to compare, move the others to the Trash, or mark a group "Not duplicates".
 - **Delete songs (to a Trash you can undo for 30 days):** Navidrome can't delete files, so NaviMuse uses your music share on the NAS (Settings → General → Music folder (SMB); Test checks it finds your songs). "Move to Trash" in any song's menu moves the file into a `_Trash` folder in the music folder, at the same place inside it, with an empty `.ndignore` so Navidrome doesn't list it, then asks Navidrome for a quick scan. Settings → Playback → Trash shows each song with the days it has left, and puts songs back. After 30 days in the Trash a song is deleted for good (when the app next opens; turn that off under Music folder to keep everything until you empty `_Trash` yourself). Your share is only reachable at home, so a song you delete while away is hidden at once and waits under "Waiting for home Wi-Fi" on the Trash page (Keep cancels it); its file moves the next time the phone reaches the NAS: as soon as it joins Wi-Fi while NaviMuse is running (playing in the background counts), when you open the app at home, or by a check that runs on Wi-Fi every 15 minutes or so with the app closed. A notification says when it's done.
-- **Ghost songs:** songs Navidrome still lists but can't play (their files were moved, renamed or deleted since its last scan). NaviMuse remembers each one it runs into, leaves them out of mixes, radio and queues, marks them "Won't play" in lists, and checks some of them again each time the app opens. Settings → Playback → Ghost songs lists them and can look through your whole library for more. Navidrome's own Missing Files page only shows what its last scan noticed, so these often aren't there yet. Pick some (or Delete all), or delete the "won't play" copies on the Duplicates page: NaviMuse asks Navidrome for a quick scan, which drops the entries whose files are gone; one Navidrome still lists that still won't play has its file moved to the Trash on the NAS (put it back from the Trash page). NaviMuse never sends Navidrome a delete.
 - **Songs that won't play:** when a song stops, the app first looks at what your server is sending. If Navidrome can't open the song's file (moved, renamed or deleted since its last scan), you get a note saying so and the queue moves on. If the phone can't play the format, the song switches by itself to one that plays (the original file, MP3, a lower bitrate), and the app remembers what worked.
 - **Android Auto:** tabs for Mixes, Recently added, Playlists and Favourites, an "Instant Mix from what's playing" button, and voice search ("play … on NaviMuse").
+- **Smartwatch (Wear OS):** a NaviMuse app for the watch that works as a remote for the phone. It shows what's playing with its cover and a progress ring around the edge; it has play/pause, skip, favourite and "radio from this song" buttons, and the crown turns the volume. From the watch's Library you can shuffle your favourites, play or shuffle a playlist, or play an album you played or added lately. The music plays on the phone (and its headphones or speaker). The watch needs to be paired with the phone and NaviMuse installed on both.
 - **Streaming quality** can be set separately for Wi-Fi and mobile data (original, 320, 192 or 128 kbps).
 - **Home-screen icon** switches to its dark version when the app is in dark mode.
 
@@ -78,6 +78,24 @@ An app on your phone can't control what AudioMuse-AI does on the server, so chec
 
 For **Android Auto** with a sideloaded app: in the Android Auto settings on your phone, tap *Version* about ten times to turn on developer mode. Then, from the ⋮ menu, open *Developer settings* and turn on **Unknown sources**.
 
+### On your watch
+
+The watch app is `navimuse-watch-1.0.N.apk` on the same release. Install it on the watch with `adb`, once; it doesn't update itself, so install it again only when the release notes mention a watch change. Use the phone app from the same release or newer (the two apps share one signing key, which is what lets them talk).
+
+1. On the watch: open Settings → System → About (the build number may be under Versions or Software info), then tap **Build number** seven times to turn on developer options.
+2. Settings → Developer options: turn on **ADB debugging** and **Wireless debugging** (the watch and the computer need the same Wi-Fi). Tap **Pair new device**; it shows an address and a pairing code.
+3. On the computer:
+
+   ```sh
+   adb pair 192.168.1.50:41234        # the pairing address and code from the watch
+   adb connect 192.168.1.50:5555      # the address shown under Wireless debugging
+   adb install navimuse-watch-1.0.N.apk
+   ```
+
+4. Open NaviMuse from the watch's app list. Turn Wireless debugging off again afterwards; it drains the battery.
+
+Without a computer, a phone app that installs over wireless debugging (for example Bugjaeger or Wear Installer 2) does the same thing.
+
 ## Connecting
 
 - **Navidrome:** use the address you open Navidrome with in a browser (for example `http://192.168.1.10:4533`), plus your username and password. Only `md5(password + random salt)` is sent; your password never is. It's stored encrypted with the phone's hardware keystore.
@@ -96,6 +114,8 @@ To build it yourself, you need the JDK 17 and the Android SDK:
 ```sh
 ./gradlew testDebugUnitTest assembleRelease
 ```
+
+That builds both apps: the phone app in `app/` and the watch app in `wear/`. The file `WatchProtocol.kt` (what the two say to each other) is in both; a test checks the copies match.
 
 Built with Kotlin, Jetpack Compose (Material 3), Media3 (ExoPlayer, MediaLibraryService and offline downloads), OkHttp, Coil and WorkManager. Requires Android 8.0 or newer.
 

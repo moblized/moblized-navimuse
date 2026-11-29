@@ -1,13 +1,11 @@
 package app.navimuse
 
-import app.navimuse.data.PlayableCopy
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.WantedSong
 import app.navimuse.net.Song
 import app.navimuse.net.TidalLinks
 import app.navimuse.net.TidalParse
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -149,116 +147,5 @@ class ImportTest {
         assertEquals(listOf("album", "single", "live"), SongMatch.ranked(WantedSong("Hero", listOf("Skillet"), 186), library).map { it.id })
         assertEquals("album", SongMatch.best(WantedSong("Hero", listOf("Skillet"), 186), library)?.id)
         assertTrue(SongMatch.ranked(WantedSong("Monster", listOf("Skillet")), library).isEmpty())
-    }
-
-    /** Runs PlayableCopy.find over [searches]; [broken] songs won't play. Returns the outcome and what was tried, in order. */
-    private fun pick(
-        searches: List<List<Song>>,
-        broken: Set<String> = emptySet(),
-        known: Set<String> = emptySet(),
-        deleted: Set<String> = emptySet(),
-        maxTries: Int = PlayableCopy.MAX_TRIES,
-    ): Triple<PlayableCopy.Outcome, List<String>, Int> = runBlocking {
-        val tried = ArrayList<String>()
-        var searched = 0
-        val outcome = PlayableCopy.find(
-            searches.map { hits -> suspend { searched++; hits } },
-            skip = { it.id in deleted },
-            knownGhost = { it.id in known },
-            whyNot = { s -> tried += s.id; if (s.id in broken) "its file is gone" else null },
-            maxTries = maxTries,
-        )
-        Triple(outcome, tried, searched)
-    }
-
-    @Test
-    fun theBestCopyPlays() {
-        val (outcome, tried, searched) = pick(listOf(listOf(song("Hero", "Skillet", id = "album"), song("Hero", "Skillet", id = "single")), listOf(song("Hero", "Skillet", id = "best-of"))))
-        assertEquals(PlayableCopy.Pick.Plays(song("Hero", "Skillet", id = "album"), otherCopy = false), outcome.pick)
-        assertEquals(listOf("album"), tried)
-        // Nothing more is looked up once a copy plays.
-        assertEquals(1, searched)
-        assertTrue(outcome.wontPlay.isEmpty())
-    }
-
-    @Test
-    fun anotherCopyWhenTheFirstWontPlay() {
-        val (outcome, tried, _) = pick(
-            listOf(listOf(song("Hero", "Skillet", id = "album"), song("Hero", "Skillet", id = "single"))),
-            broken = setOf("album"),
-        )
-        val pick = outcome.pick as PlayableCopy.Pick.Plays
-        assertEquals("single", pick.song.id)
-        assertTrue(pick.otherCopy)
-        assertEquals(listOf("album", "single"), tried)
-        // The copy that won't play goes on the Ghost songs list, with why.
-        assertEquals(listOf("album" to "its file is gone"), outcome.wontPlay.map { it.first.id to it.second })
-    }
-
-    @Test
-    fun aWiderSearchFindsMoreCopies() {
-        val first = listOf(song("Hero", "Skillet", id = "album"))
-        // The title-only search finds the same copy again, and one more.
-        val wider = listOf(song("Hero", "Skillet", id = "album"), song("Hero", "Skillet", id = "best-of"))
-        val (outcome, tried, searched) = pick(listOf(first, wider), broken = setOf("album"))
-        assertEquals("best-of", (outcome.pick as PlayableCopy.Pick.Plays).song.id)
-        assertEquals(listOf("album", "best-of"), tried)
-        assertEquals(2, searched)
-    }
-
-    @Test
-    fun noCopyPlays() {
-        val (outcome, tried, _) = pick(
-            listOf(listOf(song("Hero", "Skillet", id = "album"), song("Hero", "Skillet", id = "single"))),
-            broken = setOf("album", "single"),
-        )
-        // Listed as in your library but won't play, by its best match.
-        assertEquals(PlayableCopy.Pick.WontPlay(song("Hero", "Skillet", id = "album")), outcome.pick)
-        assertEquals(listOf("album", "single"), tried)
-        assertEquals(2, outcome.wontPlay.size)
-    }
-
-    @Test
-    fun notInTheLibrary() {
-        val (outcome, tried, searched) = pick(listOf(emptyList(), emptyList(), emptyList()))
-        assertEquals(PlayableCopy.Pick.Missing, outcome.pick)
-        assertTrue(tried.isEmpty())
-        assertEquals(3, searched)
-    }
-
-    @Test
-    fun deletedSongsAreNeverPicked() {
-        // Waiting to move to the Trash: its file is still there, so it would play, but you deleted it.
-        val (outcome, tried, _) = pick(
-            listOf(listOf(song("Hero", "Skillet", id = "deleted"), song("Hero", "Skillet", id = "single"))),
-            deleted = setOf("deleted"),
-        )
-        assertEquals(PlayableCopy.Pick.Plays(song("Hero", "Skillet", id = "single"), otherCopy = false), outcome.pick)
-        assertEquals(listOf("single"), tried)
-        assertEquals(PlayableCopy.Pick.Missing, pick(listOf(listOf(song("Hero", "Skillet", id = "deleted"))), deleted = setOf("deleted")).first.pick)
-    }
-
-    @Test
-    fun knownGhostsAreTriedLast() {
-        val searches = listOf(listOf(song("Hero", "Skillet", id = "ghost"), song("Hero", "Skillet", id = "single")))
-        // The other copy plays: the ghost isn't tried at all.
-        val (plays, tried, _) = pick(searches, known = setOf("ghost"))
-        assertEquals("single", (plays.pick as PlayableCopy.Pick.Plays).song.id)
-        assertEquals(listOf("single"), tried)
-        // The other copy won't play, but the ghost's file came back: it gets in.
-        val (back, triedBack, _) = pick(searches, known = setOf("ghost"), broken = setOf("single"))
-        assertEquals(PlayableCopy.Pick.Plays(song("Hero", "Skillet", id = "ghost"), otherCopy = false), back.pick)
-        assertEquals(listOf("single", "ghost"), triedBack)
-        // Still a ghost, and no other copy plays.
-        val (none, _, _) = pick(searches, known = setOf("ghost"), broken = setOf("ghost", "single"))
-        assertEquals(PlayableCopy.Pick.WontPlay(song("Hero", "Skillet", id = "ghost")), none.pick)
-    }
-
-    @Test
-    fun onlyAFewCopiesAreTried() {
-        val copies = (1..10).map { song("Hero", "Skillet", id = "copy$it") }
-        val (outcome, tried, _) = pick(listOf(copies), broken = copies.map { it.id }.toSet(), maxTries = 3)
-        assertEquals(listOf("copy1", "copy2", "copy3"), tried)
-        assertEquals(PlayableCopy.Pick.WontPlay(copies.first()), outcome.pick)
     }
 }

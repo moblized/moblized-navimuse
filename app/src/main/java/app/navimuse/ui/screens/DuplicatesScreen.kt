@@ -38,13 +38,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.navimuse.data.Duplicates
-import app.navimuse.data.GhostSongs
 import app.navimuse.net.Song
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.components.ActionPill
 import app.navimuse.ui.components.CardTone
 import app.navimuse.ui.components.Cover
-import app.navimuse.ui.components.DeleteGhostsDialog
 import app.navimuse.ui.components.EmptyBox
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.InfoCard
@@ -62,19 +60,6 @@ fun DuplicatesScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ui = LocalUi.current
     val scan by vm.duplicates.collectAsState()
     val share by vm.shareLogin.collectAsState()
-    val ghosts by GhostSongs.all.collectAsState()
-    val removal by vm.ghostRemoval.collectAsState()
-    var confirm by remember { mutableStateOf<List<String>?>(null) }
-    confirm?.let { ids ->
-        DeleteGhostsDialog(
-            count = ids.size,
-            onDismiss = { confirm = null },
-            onConfirm = {
-                vm.deleteGhosts(ids)
-                confirm = null
-            },
-        )
-    }
     // Look straight away the first time.
     LaunchedEffect(Unit) { if (vm.duplicates.value == null) vm.lookForDuplicates() }
     Column(Modifier.fillMaxSize()) {
@@ -110,16 +95,10 @@ fun DuplicatesScreen(vm: AppViewModel, onBack: () -> Unit) {
                     if (s == null || s.done) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             ActionPill("Look again", Icons.Filled.Search, primary = s == null) { vm.lookForDuplicates() }
-                            // The copies that won't play: old entries, usually with no file left.
-                            val old = s?.groups.orEmpty().flatMap { g -> g.songs.filter { it.id in ghosts } }.map { it.id }.distinct()
-                            if (old.isNotEmpty() && removal == null) {
-                                ActionPill("Delete ${old.size} old entr${if (old.size == 1) "y" else "ies"}", Icons.Filled.Delete) { confirm = old }
-                            }
                         }
                     }
                 }
             }
-            removal?.let { r -> item { GhostRemovalProgress(r) } }
             val groups = scan?.groups.orEmpty()
             if (scan?.done == true && scan?.error == null && groups.isEmpty()) {
                 item { EmptyBox("No duplicates. Every song is in your library once.") }
@@ -145,9 +124,8 @@ fun DuplicatesScreen(vm: AppViewModel, onBack: () -> Unit) {
                         CopyRow(
                             song = song,
                             keep = song.id == g.keep,
-                            ghost = song.id in ghosts,
                             onPlay = { vm.play(listOf(song)) },
-                            onTrash = { if (song.id in ghosts) confirm = listOf(song.id) else ui.trashSong(song) },
+                            onTrash = { ui.trashSong(song) },
                         )
                     }
                 }
@@ -158,10 +136,10 @@ fun DuplicatesScreen(vm: AppViewModel, onBack: () -> Unit) {
 
 /** One copy of a duplicated song: where it is, what it is, and what to do with it. */
 @Composable
-private fun CopyRow(song: Song, keep: Boolean, ghost: Boolean, onPlay: () -> Unit, onTrash: () -> Unit) {
+private fun CopyRow(song: Song, keep: Boolean, onPlay: () -> Unit, onTrash: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = !ghost, onClick = onPlay).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(song.coverArt, size = 44.dp, seed = song.album.ifBlank { song.title })
@@ -190,15 +168,10 @@ private fun CopyRow(song: Song, keep: Boolean, ghost: Boolean, onPlay: () -> Uni
                 song.year.takeIf { it > 0 }?.toString(),
                 listOfNotNull(song.suffix?.uppercase(), song.bitRate.takeIf { it > 0 }?.let { "$it kbps" }).joinToString(" ").ifBlank { null },
                 formatDuration(song.duration),
-                if (ghost) "won't play" else null,
             )
             Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2)
         }
-        if (!ghost) {
-            IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, "Play this copy", tint = muted) }
-            IconButton(onClick = onTrash) { Icon(Icons.Filled.Delete, "Move this copy to the Trash", tint = muted) }
-        } else {
-            IconButton(onClick = onTrash) { Icon(Icons.Filled.Delete, "Delete this old entry", tint = muted) }
-        }
+        IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, "Play this copy", tint = muted) }
+        IconButton(onClick = onTrash) { Icon(Icons.Filled.Delete, "Move this copy to the Trash", tint = muted) }
     }
 }

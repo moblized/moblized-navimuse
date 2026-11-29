@@ -558,7 +558,7 @@ private fun SheetItem(text: String, icon: ImageVector, onClick: () -> Unit) {
 /** Who made the song (from Navidrome's tags) and what it is: album, year, genre, audio. */
 @Composable
 private fun CreditsDialog(vm: AppViewModel, song: Song, kbps: Int, decoded: app.navimuse.playback.DecodedFormat?, onDismiss: () -> Unit) {
-    val loaded = rememberLoad("credits", song.id) { vm.credits(song) }
+    val loaded = rememberLoad("credits", song.id, cache = "credits") { vm.credits(song) }
     val audio = remember(song.id, decoded) { AudioDetails.line(song, decoded, kbps) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -952,7 +952,7 @@ private fun PlayerAction(label: String, icon: ImageVector, active: Boolean = fal
 private fun LyricsPanel(vm: AppViewModel, songId: String, positionMs: Long, modifier: Modifier = Modifier, onClose: () -> Unit = {}) {
     val state by vm.playerState.collectAsState()
     val song = state.current?.song
-    val loaded = rememberLoad("lyrics", songId) { song?.let { vm.lyrics(it) } }
+    val loaded = rememberLoad("lyrics", songId, cache = "lyrics") { song?.let { vm.lyrics(it) } }
     // Tap anywhere that isn't a line to go back to the art (tapping a line jumps there).
     Box(
         modifier

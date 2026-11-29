@@ -3,13 +3,8 @@ package app.navimuse
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import app.navimuse.data.GhostSongs
-import app.navimuse.data.PlayableCopy
 import app.navimuse.data.Settings
-import app.navimuse.data.SongCopies
 import app.navimuse.data.Store
-import app.navimuse.data.WantedSong
-import app.navimuse.downloads.DownloadPlan
 import app.navimuse.net.AudioMuseClient
 import app.navimuse.net.AudioMuseLogin
 import app.navimuse.net.BlockedRequestException
@@ -33,9 +28,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-
-/** How long a look for another copy of a song that won't play holds, before looking again. */
-private const val COPY_CHECK_MS = 30 * 60 * 1000L
 
 /** A request the safety guard refused, kept to show on the Safety screen. */
 data class BlockedEvent(val atMillis: Long, val request: String, val reason: String)
@@ -104,6 +96,9 @@ class NaviMuseApp : Application() {
         app.navimuse.data.DeletedPlaylists.init(this)
         // Songs deleted away from home: keep checking (on Wi-Fi) until they're in the Trash.
         app.navimuse.data.TrashQueue.init(this)
+        // Songs marked because they wouldn't play (NaviMuse no longer looks for those): only the
+        // ones you deleted stay hidden.
+        app.navimuse.data.GhostSongs.forgetFound()
         app.navimuse.trash.TrashQueueWorker.sync(this)
         app.navimuse.trash.HomeWatch.start(this)
         // Loads the list of downloads, so songs saved on the phone play from it straight away.
@@ -135,6 +130,8 @@ class NaviMuseApp : Application() {
 
     fun saveLogin(baseUrl: String, username: String, password: String) {
         store.saveServer(baseUrl, username, password)
+        // Pages kept from another server (or sign-in) mustn't show.
+        app.navimuse.ui.components.LoadCache.clear()
         _login.value = store.server()
     }
 
@@ -144,6 +141,7 @@ class NaviMuseApp : Application() {
         Downloads.removeAll(this)
         Dolby.clear()
         store.clearServer()
+        app.navimuse.ui.components.LoadCache.clear()
         _login.value = null
         _serverInfo.value = null
     }
@@ -181,49 +179,7 @@ class NaviMuseApp : Application() {
                 s.autoDownloadPlaylists.forEach { id -> addAll(runCatching { api.playlist(id).songs }.getOrDefault(emptyList())) }
             }
         }
-        val ready = downloadable(api, songs)
-        return withContext(Dispatchers.Main) { Downloads.add(this@NaviMuseApp, api, ready, ::downloadBitrateFor) }
-    }
-
-    /**
-     * [songs], ready to download (see DownloadPlan): a song whose file won't play is swapped for
-     * another copy in your library that plays, of the same length; one with no such copy is left
-     * out and listed on the Downloads page as won't download. Their failed downloads are cleared.
-     * Only reads from the server: nothing there changes.
-     */
-    suspend fun downloadable(api: SubsonicClient, songs: List<Song>): List<Song> {
-        val items = Downloads.items.value
-        val plan = DownloadPlan.make(
-            songs,
-            state = { id -> items[id]?.state },
-            deleted = SongCopies::deleted,
-            isGhost = GhostSongs::isGhost,
-            whyNot = { song -> SongCopies.whyNot(http, api, song.id) },
-            markGhost = { song, why -> GhostSongs.mark(song, why) },
-            copyFor = { song -> copyFor(api, song) },
-        )
-        withContext(Dispatchers.Main) {
-            if (plan.clear.isNotEmpty()) Downloads.remove(this@NaviMuseApp, plan.clear)
-            Downloads.note(plan)
-        }
-        return plan.songs
-    }
-
-    /** Each song whose file won't play, last looked at for another copy: the copy (or null for none), and when. */
-    private val copyChecks = HashMap<String, Pair<Song?, Long>>()
-
-    /** Another copy of [song] that plays, looked for at most every half hour per song. */
-    private suspend fun copyFor(api: SubsonicClient, song: Song): Song? {
-        synchronized(copyChecks) { copyChecks[song.id] }?.let { (copy, at) ->
-            if (System.currentTimeMillis() - at < COPY_CHECK_MS) return copy
-        }
-        val outcome = SongCopies.find(http, api, WantedSong(song.title, listOf(song.artist), song.duration), sameLength = true)
-        GhostSongs.markAll(outcome.wontPlay)
-        val copy = (outcome.pick as? PlayableCopy.Pick.Plays)?.song
-        // The song's own file may have come back: then it's no ghost.
-        copy?.let { GhostSongs.clear(it.id) }
-        synchronized(copyChecks) { copyChecks[song.id] = copy to System.currentTimeMillis() }
-        return copy
+        return withContext(Dispatchers.Main) { Downloads.add(this@NaviMuseApp, api, songs, ::downloadBitrateFor) }
     }
 
     /**

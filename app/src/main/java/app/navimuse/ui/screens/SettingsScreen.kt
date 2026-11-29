@@ -249,7 +249,6 @@ private fun PlaybackSettings(vm: AppViewModel) {
         modifier = Modifier.padding(horizontal = 16.dp),
     )
     SwitchedSongsRow()
-    GhostSongsRow()
     LinkRow("Duplicates", "The same song more than once: find them, keep the best copy.", Icons.Filled.ContentCopy, Route.Duplicates)
     val waitingForHome by vm.trashQueue.collectAsState()
     LinkRow(
@@ -423,28 +422,6 @@ private fun MusicFolderSettings(vm: AppViewModel) {
         }
         Spacer(Modifier.height(8.dp))
     }
-}
-
-/** Ghost songs: how many, and the way to the page that finds and lists them. */
-@Composable
-private fun GhostSongsRow() {
-    val ui = LocalUi.current
-    val allGhosts by app.navimuse.data.GhostSongs.all.collectAsState()
-    // Songs waiting to move to the Trash are on the Trash page instead.
-    val waiting by app.navimuse.data.TrashQueue.all.collectAsState()
-    val ghosts = app.navimuse.data.GhostSongs.listed(allGhosts, waiting.map { it.songId }.toSet())
-    ListItem(
-        headlineContent = { Text(if (ghosts.isEmpty()) "Ghost songs" else "Ghost songs (${ghosts.size})") },
-        supportingContent = {
-            Text(
-                if (ghosts.isEmpty()) "Songs Navidrome lists but can't play. Look through your library for them."
-                else "Navidrome lists them but can't play them, so they're left out of mixes and queues.",
-            )
-        },
-        leadingContent = { Icon(Icons.Filled.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-        modifier = Modifier.clickable { ui.navigate(Route.GhostSongs) },
-    )
 }
 
 /** Songs and artists blocked from the playing screen's menu, with a way to unblock them. */

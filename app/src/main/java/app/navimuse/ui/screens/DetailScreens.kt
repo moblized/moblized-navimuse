@@ -219,7 +219,7 @@ private fun MoreAction(songs: List<Song>, onDelete: (() -> Unit)? = null) {
 fun AlbumScreen(vm: AppViewModel, albumId: String, onBack: () -> Unit) {
     val ui = LocalUi.current
     val player by vm.playerState.collectAsState()
-    val loaded = rememberLoad(albumId) { vm.api().album(albumId) }
+    val loaded = rememberLoad(albumId, cache = "album") { vm.api().album(albumId) }
     val dolbyKnown by vm.dolby.collectAsState()
     DetailPage(loaded.value?.album?.name ?: "Album", onBack) { state ->
         LoadBox(loaded, Modifier.statusBarsPadding().padding(top = 56.dp)) { detail ->
@@ -284,12 +284,12 @@ fun AlbumScreen(vm: AppViewModel, albumId: String, onBack: () -> Unit) {
 fun ArtistScreen(vm: AppViewModel, artistId: String, onBack: () -> Unit) {
     val ui = LocalUi.current
     val player by vm.playerState.collectAsState()
-    val loaded = rememberLoad(artistId) { vm.api().artist(artistId) }
-    val infoLoad = rememberLoad("info", artistId) { vm.api().artistInfo(artistId) }
+    val loaded = rememberLoad(artistId, cache = "artist") { vm.api().artist(artistId) }
+    val infoLoad = rememberLoad("info", artistId, cache = "artist-info") { vm.api().artistInfo(artistId) }
     DetailPage(loaded.value?.artist?.name ?: "Artist", onBack) { state ->
         LoadBox(loaded, Modifier.statusBarsPadding().padding(top = 56.dp)) { detail ->
             val artist = detail.artist
-            val topLoad = rememberLoad("top", artist.name) { vm.api().topSongs(artist.name, 10) }
+            val topLoad = rememberLoad("top", artist.name, cache = "artist-top") { vm.api().topSongs(artist.name, 10) }
             val info = infoLoad.value
             val bg = MaterialTheme.colorScheme.background
             LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -375,7 +375,7 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
     val ui = LocalUi.current
     val player by vm.playerState.collectAsState()
     val version by vm.playlistsVersion.collectAsState()
-    val loaded = rememberLoad(playlistId, version) { vm.api().playlist(playlistId) }
+    val loaded = rememberLoad(playlistId, version, cache = "playlist", freshMs = 0) { vm.api().playlist(playlistId) }
     var deleting by remember { mutableStateOf(false) }
     loaded.value?.playlist?.let { p ->
         if (deleting) {
@@ -455,7 +455,7 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
 @Composable
 fun SimilarScreen(vm: AppViewModel, song: Song, onBack: () -> Unit) {
     val ui = LocalUi.current
-    val loaded = rememberLoad("similar", song.id) { vm.sonicSimilar(song) }
+    val loaded = rememberLoad("similar", song.id, cache = "similar") { vm.sonicSimilar(song) }
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar("Sounds like ${song.title}", solid = true, onBack = onBack)
         LoadBox(loaded) { matches ->

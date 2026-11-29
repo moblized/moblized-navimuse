@@ -2,6 +2,7 @@ package app.navimuse
 
 import app.navimuse.data.Blocklist
 import app.navimuse.data.GhostSongs
+import app.navimuse.data.TrashQueue
 import app.navimuse.net.Song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,5 +44,24 @@ class GhostSongsTest {
         val all = GhostSongs.all.value
         assertEquals(all, GhostSongs.fromJson(GhostSongs.toJson(all)))
         assertEquals(emptyMap<String, GhostSongs.Ghost>(), GhostSongs.fromJson("not json"))
+    }
+
+    @Test
+    fun onlySongsYouDeletedStayHidden() {
+        TrashQueue.clearAll()
+        // Marked because they wouldn't play: NaviMuse doesn't look for those any more.
+        GhostSongs.mark(song("found"), "Navidrome can't find its file")
+        // Deleted: waiting for home Wi-Fi, moved to the Trash, or waiting for Navidrome's scan.
+        GhostSongs.mark(song("waiting"), "Waiting to move to the Trash (next time you're on home Wi-Fi)")
+        TrashQueue.add(TrashQueue.Entry("waiting", "Song waiting", "Saliva", "Every Twenty Years", null, 1L))
+        GhostSongs.mark(song("trashed"), "${GhostSongs.TRASHED} (_Trash/Saliva/01.flac)")
+        GhostSongs.mark(song("dropped"), "Deleted")
+        GhostSongs.relabel(listOf("dropped"), "Deleted", removed = true)
+
+        GhostSongs.forgetFound()
+
+        assertEquals(setOf("waiting", "trashed", "dropped"), GhostSongs.all.value.keys)
+        assertTrue(GhostSongs.playable(listOf(song("found"))).isNotEmpty())
+        TrashQueue.clearAll()
     }
 }

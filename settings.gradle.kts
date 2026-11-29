@@ -22,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "NaviMuse"
 include(":app")
+// NaviMuse for Wear OS (a remote for the phone app).
+include(":wear")

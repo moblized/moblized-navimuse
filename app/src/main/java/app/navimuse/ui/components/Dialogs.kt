@@ -56,7 +56,7 @@ import kotlinx.coroutines.delay
 fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit, onNew: () -> Unit) {
     val vm = LocalUi.current.vm
     val version by vm.playlistsVersion.collectAsState()
-    val loaded = rememberLoad(version) { vm.ownPlaylists() }
+    val loaded = rememberLoad(version, cache = "own-playlists", freshMs = 0) { vm.ownPlaylists() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (songs.size == 1) "Add \"${songs[0].title}\" to…" else "Add ${songs.size} songs to…", maxLines = 2, overflow = TextOverflow.Ellipsis) },
@@ -310,26 +310,6 @@ fun DeletePlaylistDialog(playlist: app.navimuse.net.Playlist, onDismiss: () -> U
                     "NaviMuse keeps its name and songs on this phone for ${app.navimuse.data.DeletedPlaylists.KEEP_DAYS} days: " +
                     "restore it from Playlists → Recently deleted." +
                     if (playlist.isAudioMuseManaged) "\n\nAudioMuse-AI makes its _automatic playlists again the next time it runs clustering." else "",
-            )
-        },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Confirms deleting [count] ghost songs (songs Navidrome lists that won't play). */
-@Composable
-fun DeleteGhostsDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val what = if (count == 1) "this ghost song" else "$count ghost songs"
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Delete $what?") },
-        text = {
-            Text(
-                "Most ghost songs have no file left: Navidrome's entry still points to where it was. NaviMuse asks " +
-                    "Navidrome for a quick scan, which drops those entries.\n\nOne Navidrome still lists after that is tried " +
-                    "again, and if it still won't play, its file moves to the _Trash folder on your NAS, where you can put it " +
-                    "back (Settings → Playback → Trash). Songs that play now are kept.",
             )
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },

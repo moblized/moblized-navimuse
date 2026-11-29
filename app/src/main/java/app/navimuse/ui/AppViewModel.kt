@@ -13,12 +13,9 @@ import app.navimuse.playback.AudioCache
 import app.navimuse.net.Credit
 import app.navimuse.data.Look
 import app.navimuse.data.Mood
-import app.navimuse.playback.SongTrouble
 import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
-import app.navimuse.data.PlayableCopy
-import app.navimuse.data.SongCopies
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
@@ -66,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -140,11 +138,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (login.value == null) return
         player.connect()
         if (serverInfo.value == null) refreshServerInfo()
-        syncDownloads()
-        // Ghost songs whose files came back stop being ghosts (once a session, quietly).
-        if (!recheckedGhosts) {
-            recheckedGhosts = true
-            recheckGhosts(quiet = true)
+        // Favourites to download: looked at every few minutes, not on every return to the app
+        // (starring a song downloads it straight away anyway).
+        val now = System.currentTimeMillis()
+        if (now - lastDownloadSync > DOWNLOAD_SYNC_MS) {
+            lastDownloadSync = now
+            syncDownloads()
         }
         emptyOldTrash()
         moveWaitingSongs()
@@ -155,6 +154,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var checkedForUpdate = false
+    private var lastDownloadSync = 0L
 
     // --- offline downloads -------------------------------------------------------------------
 
@@ -162,55 +162,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun waitingForWifi(): Boolean = settings.value.downloadWifiOnly && !Streaming.unmetered(app)
 
-    val wontDownload: StateFlow<Map<String, Song>> = Downloads.wontDownload
-
-    /**
-     * Saves songs on the phone for offline play. A song whose file won't play is swapped for
-     * another copy that does; one with no such copy is left out (see DownloadPlan).
-     */
+    /** Saves songs on the phone for offline play. */
     fun download(songs: List<Song>) {
         val api = app.api() ?: return
-        viewModelScope.launch {
-            val ready = try {
-                app.downloadable(api, songs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                songs
-            }
-            val n = Downloads.add(app, api, ready, app::downloadBitrateFor)
-            val wont = songs.count { it.id in Downloads.wontDownload.value }
-            val what = when (n) {
-                0 -> if (wont > 0) "Nothing to download" else "Already on this phone"
-                1 -> "Downloading 1 song"
-                else -> "Downloading $n songs"
-            }
-            val note = when (wont) {
-                0 -> ""
-                1 -> ". 1 won't download: Navidrome can't open its file, and no other copy plays"
-                else -> ". $wont won't download: Navidrome can't open their files, and no other copy plays"
-            }
-            say((if (n > 0 && waitingForWifi()) "$what when you're on Wi-Fi" else what) + note)
+        val n = Downloads.add(app, api, songs, app::downloadBitrateFor)
+        val what = when (n) {
+            0 -> "Already on this phone"
+            1 -> "Downloading 1 song"
+            else -> "Downloading $n songs"
         }
-    }
-
-    /**
-     * Looks again at downloads that failed: one whose file won't play is swapped for another copy
-     * that does (or set apart as won't download); the rest are tried again. For the Downloads page.
-     */
-    fun retryFailedDownloads() {
-        val api = app.api() ?: return
-        val failed = Downloads.items.value.values.filter { it.state == Downloads.State.FAILED }.map { it.song }
-        if (failed.isEmpty()) return
-        viewModelScope.launch {
-            try {
-                Downloads.add(app, api, app.downloadable(api, failed), app::downloadBitrateFor)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Can't reach the server: they stay as they are.
-            }
-        }
+        say(if (n > 0 && waitingForWifi()) "$what when you're on Wi-Fi" else what)
     }
 
     /** Deletes the phone's copies. Nothing on the server changes. */
@@ -327,10 +288,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun play(songs: List<Song>, index: Int = 0, shuffle: Boolean = false, from: PlaySource? = null) {
         if (app.api() == null) return
-        // Ghost songs (see GhostSongs) are left out; the one tapped can't be one.
+        // Songs you deleted (see GhostSongs) are left out; the one tapped can't be one.
         val picked = songs.getOrNull(index)
         if (picked != null && GhostSongs.isGhost(picked)) {
-            say("\"${picked.title}\" is a ghost song: Navidrome lists it but can't find its file. See Settings → Playback → Ghost songs.")
+            say("\"${picked.title}\" was deleted, so it won't play.")
             return
         }
         val playable = GhostSongs.playable(songs)
@@ -508,152 +469,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         TitleMix(songs, note)
     }
 
-    // --- ghost songs ------------------------------------------------------------------------
-
-    /** A look through the whole library for ghost songs, while it runs. */
-    data class GhostScan(val checked: Int, val found: Int, val done: Boolean = false, val error: String? = null)
-
-    private val _ghostScan = MutableStateFlow<GhostScan?>(null)
-    val ghostScan: StateFlow<GhostScan?> = _ghostScan.asStateFlow()
-    private var ghostJob: Job? = null
-    private var recheckedGhosts = false
+    // --- checking a song plays --------------------------------------------------------------
 
     /** What the server sends for song [id]'s original file: one byte of audio is enough to know it's there. */
     private suspend fun probe(id: String): StreamCheck = StreamCheck.run(app.http, api().streamUrl(id, 0), range = 1)
 
-    /**
-     * Looks at every song in the library for ghost songs, a few at a time, by asking for the
-     * first byte of each file. Read-only, and no play is reported to Navidrome.
-     */
-    fun lookForGhosts() {
-        if (ghostJob?.isActive == true) return
-        ghostJob = viewModelScope.launch {
-            var checked = 0
-            var found = 0
-            _ghostScan.value = GhostScan(0, 0)
-            try {
-                var offset = 0
-                while (true) {
-                    val page = api().allSongs(offset, 500)
-                    if (page.isEmpty()) break
-                    val ghostly = ArrayList<Pair<Song, String>>()
-                    val playing = ArrayList<String>()
-                    page.chunked(6).forEach { batch ->
-                        coroutineScope {
-                            batch.map { s -> async { s to runCatching { probe(s.id) }.getOrDefault(StreamCheck.Unreachable) } }.awaitAll()
-                        }.forEach { (s, check) ->
-                            if (check.ghostly()) {
-                                ghostly += s to SongTrouble.reason(check)
-                                found++
-                            } else if (check == StreamCheck.Audio) {
-                                playing += s.id
-                            }
-                        }
-                        checked += batch.size
-                        _ghostScan.value = GhostScan(checked, found)
-                    }
-                    // A page at a time: one save each, not one per song.
-                    GhostSongs.markAll(ghostly)
-                    GhostSongs.clear(playing)
-                    if (page.size < 500) break
-                    offset += page.size
-                }
-                _ghostScan.value = GhostScan(checked, found, done = true)
-            } catch (e: CancellationException) {
-                _ghostScan.value = GhostScan(checked, found, done = true, error = "Stopped.")
-                throw e
-            } catch (e: Exception) {
-                _ghostScan.value = GhostScan(checked, found, done = true, error = friendly(e))
-            }
-        }
-    }
-
-    fun stopLookingForGhosts() {
-        ghostJob?.cancel()
-    }
-
-    /**
-     * Tries the ghost songs again; any that play now (the file came back, or Navidrome was
-     * rescanned) stop being ghosts. [quiet] for the check made when the app opens.
-     */
-    fun recheckGhosts(quiet: Boolean = false) {
-        // Not the ones waiting to move to the Trash: they're hidden on purpose.
-        val all = GhostSongs.all.value.values.filterNot { TrashQueue.has(it.id) }
-        // Deleted ones: forgotten once Navidrome stops listing them.
-        val deleted = all.filter { it.removed }.map { it.id }.let { if (quiet) it.shuffled().take(QUIET_CHECKS) else it }
-        // When the app opens, a handful at random: a big library can have thousands.
-        val ghosts = all.filterNot { it.removed }.map { it.id }.let { if (quiet) it.shuffled().take(QUIET_CHECKS) else it }
-        if (deleted.isNotEmpty()) forgetDropped(deleted)
-        if (ghosts.isEmpty()) {
-            if (!quiet) say("No ghost songs.")
-            return
-        }
-        viewModelScope.launch {
-            val playing = ArrayList<String>()
-            ghosts.chunked(6).forEach { batch ->
-                coroutineScope { batch.map { id -> async { id to runCatching { probe(id) }.getOrNull() } }.awaitAll() }
-                    .forEach { (id, check) -> if (check == StreamCheck.Audio) playing += id }
-            }
-            GhostSongs.clear(playing)
-            val back = playing.size
-            if (!quiet) say(if (back == 0) "Still ghosts, all ${ghosts.size}." else "$back song${if (back == 1) " plays" else "s play"} again.")
-        }
-    }
-
-    /** Forgets deleted ghost songs that Navidrome doesn't list any more. */
-    private fun forgetDropped(ids: List<String>) {
-        val login = app.login.value ?: return
-        viewModelScope.launch {
-            val native = NavidromeNative(app.http, login)
-            val dropped = ArrayList<String>()
-            ids.chunked(8).forEach { batch ->
-                coroutineScope { batch.map { id -> async { id to runCatching { native.lookup(id) } } }.awaitAll() }
-                    .forEach { (id, r) -> if (r.isSuccess && r.getOrNull().let { it == null || it.missing }) dropped += id }
-            }
-            GhostSongs.clear(dropped)
-        }
-    }
-
-    private val _ghostRemoval = MutableStateFlow<TrashMover.GhostRemoval?>(null)
-
-    /** Deleting ghost songs, while it runs. */
-    val ghostRemoval: StateFlow<TrashMover.GhostRemoval?> = _ghostRemoval.asStateFlow()
-    private var ghostRemovalJob: Job? = null
-
-    /**
-     * Deletes ghost songs [ids] (see TrashMover.removeGhosts): Navidrome's quick scan drops the
-     * ones whose files are gone; one it still lists that still won't play has its file moved to
-     * the Trash on the NAS.
-     */
-    fun deleteGhosts(ids: Collection<String>) {
-        if (ghostRemovalJob?.isActive == true) return
-        val ghosts = ids.mapNotNull { GhostSongs.all.value[it] }
-        if (ghosts.isEmpty()) return
-        _ghostRemoval.value = TrashMover.GhostRemoval("Starting…")
-        ghostRemovalJob = viewModelScope.launch {
-            try {
-                val result = TrashMover.removeGhosts(app, ghosts) { _ghostRemoval.value = it }
-                _duplicates.update { s ->
-                    s?.copy(
-                        groups = s.groups.mapNotNull { g ->
-                            val left = g.songs.filterNot { it.id in result.handled }
-                            if (left.size < 2) null else g.copy(songs = left, keep = g.keep?.takeIf { k -> left.any { it.id == k } })
-                        },
-                    )
-                }
-                say(result.summary)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                say(friendly(e))
-            } finally {
-                _ghostRemoval.value = null
-            }
-        }
-    }
-
-    /** A check that means the song's file isn't there (or can't be read): a ghost song. */
-    private fun StreamCheck.ghostly(): Boolean = SongCopies.ghostly(this)
+    /** A check that means the song's file isn't there (or can't be read), so it won't play. */
+    private fun StreamCheck.wontPlay(): Boolean = this == StreamCheck.Empty || (this is StreamCheck.Refused && songOnly)
 
     // --- duplicates, and moving songs to the Trash on the NAS -------------------------------
 
@@ -739,7 +561,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (page.size < 500) break
                     offset += page.size
                 }
-                val groups = withContext(Dispatchers.Default) { Duplicates.find(all, GhostSongs::isGhost, dismissedDuplicates()) }
+                // Songs you deleted (still listed until Navidrome's next scan) aren't copies to keep.
+                val groups = withContext(Dispatchers.Default) { Duplicates.find(all.filterNot(GhostSongs::isGhost), { false }, dismissedDuplicates()) }
                 _duplicates.value = DuplicateScan(all.size, groups, done = true)
             } catch (e: CancellationException) {
                 throw e
@@ -859,8 +682,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val native = NavidromeNative(app.http, app.login.value ?: return@runCatching)
             if (native.admin()) api().startQuickScan()
         }
-        // It's where Navidrome expects it again: it plays, so it's no ghost.
-        recheckGhosts(quiet = true)
+        // It's where Navidrome expects it again: back in your lists.
+        val trashed = item.path.trim('/').let { if (it.startsWith(SafetyGuard.TRASH + "/")) it else "${SafetyGuard.TRASH}/$it" }
+        GhostSongs.clear(GhostSongs.all.value.values.filter { it.reason == "${GhostSongs.TRASHED} ($trashed)" }.map { it.id })
         say("Put back: $back")
     }
 
@@ -886,10 +710,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val done: Int,
         val found: List<Song>,
         val missing: List<WantedSong>,
-        /** In your library, but no copy of it plays (ghost songs): left out of the playlist. */
+        /** In your library, but its file won't play: left out of the playlist. */
         val unplayable: List<Song> = emptyList(),
-        /** Songs found that came from another copy, because the best match won't play. */
-        val otherCopies: Int = 0,
     ) {
         val finished: Boolean get() = done >= total
     }
@@ -924,7 +746,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (wanted.isEmpty()) throw IllegalStateException("No songs came back from that. Check the link or the list.")
         val results = arrayOfNulls<Song>(wanted.size)
         val wontPlay = arrayOfNulls<Song>(wanted.size)
-        val fromOtherCopy = BooleanArray(wanted.size)
         var done = 0
         fun report() = onProgress(
             ImportProgress(
@@ -934,33 +755,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 (0 until done).mapNotNull { results[it] },
                 (0 until done).filter { results[it] == null && wontPlay[it] == null }.map { wanted[it] },
                 (0 until done).mapNotNull { wontPlay[it] },
-                (0 until done).count { fromOtherCopy[it] },
             ),
         )
         report()
         // A few songs at a time, so a long playlist is quick without crowding the server. Each
-        // match is tried (the first byte of its file) before it counts, so only songs that play
-        // get in; when one won't, the next copy in your library is tried (see PlayableCopy).
+        // song found is tried (the first byte of its file), so only songs that play get in.
         wanted.indices.chunked(6).forEach { batch ->
-            val outcomes = coroutineScope {
-                batch.map { i -> async { i to SongCopies.find(app.http, api(), wanted[i]) } }.awaitAll()
-            }
-            GhostSongs.markAll(outcomes.flatMap { it.second.wontPlay }.distinctBy { it.first.id })
-            for ((i, outcome) in outcomes) {
-                when (val pick = outcome.pick) {
-                    is PlayableCopy.Pick.Plays -> {
-                        results[i] = pick.song
-                        fromOtherCopy[i] = pick.otherCopy
-                        // A ghost song that plays again: its file came back.
-                        GhostSongs.clear(pick.song.id)
+            coroutineScope {
+                batch.map { i ->
+                    async<Triple<Int, Song?, Song?>> {
+                        val song = findInLibrary(wanted[i]) ?: return@async Triple(i, null, null)
+                        val check = runCatching { probe(song.id) }.getOrNull()
+                        if (check != null && check.wontPlay()) Triple(i, null, song) else Triple(i, song, null)
                     }
-                    is PlayableCopy.Pick.WontPlay -> wontPlay[i] = pick.song
-                    PlayableCopy.Pick.Missing -> {}
-                }
+                }.awaitAll()
+            }.forEach { (i, song, broken) ->
+                results[i] = song
+                wontPlay[i] = broken
             }
             done = batch.last() + 1
             report()
         }
+    }
+
+    /** Your library's copy of [w], if it has one (see SongMatch). Songs you deleted don't count. */
+    private suspend fun findInLibrary(w: WantedSong): Song? {
+        suspend fun look(q: String, n: Int, want: WantedSong): Song? {
+            if (q.isBlank()) return null
+            val hits = runCatching { api().search(q, songs = n, albums = 0, artists = 0).songs }.getOrDefault(emptyList())
+            return SongMatch.best(want, GhostSongs.playable(hits))
+        }
+        return look(SongMatch.query(w), 10, w)
+            // The title alone: the artist may be written differently.
+            ?: look(SongMatch.plain(w.title), 25, w)
+            // A pasted "Title - Artist", the other way round.
+            ?: w.artists.singleOrNull()?.let { a -> WantedSong(a, listOf(w.title), w.durationSec).let { look(SongMatch.query(it), 10, it) } }
     }
 
     suspend fun searchSongs(query: String): List<Song> = api().search(query, songs = 25, albums = 0, artists = 0).songs
@@ -1106,6 +935,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- favourites ------------------------------------------------------------------------
 
+    private var starredCall: Pair<Long, Deferred<app.navimuse.net.Starred>>? = null
+
+    /**
+     * Your favourites (songs, albums, artists). Home asks for them from up to three rows at once:
+     * they share one request, and a result a few seconds old.
+     */
+    suspend fun starredShared(): app.navimuse.net.Starred {
+        val now = System.currentTimeMillis()
+        val call = synchronized(this) {
+            starredCall?.takeIf { (at, d) -> now - at < STARRED_SHARE_MS && !(d.isCompleted && d.getCompletionExceptionOrNull() != null) }?.second
+                ?: viewModelScope.async { api().starred() }.also { starredCall = now to it }
+        }
+        return call.await()
+    }
+
     fun isStarred(id: String, fallback: Boolean): Boolean = _stars.value[id] ?: fallback
 
     fun setStar(id: String, kind: SubsonicClient.StarKind, starred: Boolean) {
@@ -1114,6 +958,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         action {
             try {
                 if (starred) api().star(id, kind) else api().unstar(id, kind)
+                // The next look at your favourites asks the server again.
+                synchronized(this@AppViewModel) { starredCall = null }
                 if (starred && kind == SubsonicClient.StarKind.SONG && settings.value.autoDownloadFavourites) runCatching { app.syncAutoDownloads() }
             } catch (e: Exception) {
                 _stars.update { it + (id to !starred) }
@@ -1278,11 +1124,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** How long one favourites request is shared (see starredShared). */
+        private const val STARRED_SHARE_MS = 10_000L
+        /** How often coming back to the app looks for favourites to download. */
+        private const val DOWNLOAD_SYNC_MS = 10 * 60_000L
         /** The playlist "Save for later" adds songs to. */
         const val SAVED_FOR_LATER = "Saved for later"
 
         /** Ghost songs checked again each time the app opens (at random, for big libraries). */
-        private const val QUIET_CHECKS = 100
 
         /** Songs the music folder Test looks for (any one found is enough). */
         private const val TEST_SONGS = 5

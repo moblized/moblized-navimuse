@@ -81,6 +81,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -397,11 +398,13 @@ fun SongRow(
     var menu by remember { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val ui = LocalUi.current
-    val downloads by ui.vm.downloads.collectAsState()
-    val saved = downloads[song.id]?.state == Downloads.State.DONE
-    // A ghost song (see GhostSongs): listed by Navidrome, but it won't play.
-    val ghosts by app.navimuse.data.GhostSongs.all.collectAsState()
-    val ghost = song.id in ghosts
+    // Only this song's part of the downloads and deleted songs is read here, so the row redraws
+    // when that changes, not on every download progress tick.
+    val downloadsState = ui.vm.downloads.collectAsState()
+    val saved by remember(song.id) { derivedStateOf { downloadsState.value[song.id]?.state == Downloads.State.DONE } }
+    // A song you deleted (see GhostSongs) that Navidrome still lists until its next scan.
+    val deletedState = app.navimuse.data.GhostSongs.all.collectAsState()
+    val ghost by remember(song.id) { derivedStateOf { song.id in deletedState.value } }
     // Swipe right to add the song to the queue (can be turned off in Customize).
     val swipe = LocalLook.current.swipeToQueue
     val drag = remember { Animatable(0f) }
@@ -489,9 +492,9 @@ fun SongRow(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (ghost) {
-                        Icon(Icons.Filled.CloudOff, "Won't play", tint = muted, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Filled.CloudOff, "Deleted", tint = muted, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Won't play · ", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1)
+                        Text("Deleted · ", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1)
                     }
                     if (saved) {
                         Icon(Icons.Filled.OfflinePin, "Downloaded", tint = MaterialTheme.colorScheme.accent, modifier = Modifier.size(14.dp))
@@ -527,8 +530,8 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
     val stars by vm.stars.collectAsState()
     val info by vm.serverInfo.collectAsState()
     val starred = stars[song.id] ?: song.starred
-    val downloads by vm.downloads.collectAsState()
-    val saved = downloads[song.id] != null
+    val downloadsState = vm.downloads.collectAsState()
+    val saved by remember(song.id) { derivedStateOf { downloadsState.value[song.id] != null } }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         MenuItem("Instant Mix", Icons.Filled.AutoAwesome) { onDismiss(); ui.navigate(Route.MixPage(MixSeed.FromSong(song))) }
         if (info?.sonicSimilarity == true) {

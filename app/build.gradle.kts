@@ -101,6 +101,15 @@ dependencies {
     // Streams over the app's OkHttp client, so every song reuses one warm connection to the server.
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
 
+    // Installs the startup profiles (the app's own, in baseline-prof.txt, and Compose's) when the
+    // app is installed from a GitHub release, which the Play Store would otherwise do: faster
+    // start, smoother scrolling.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+
+    // The watch app (Wear OS) talks to the phone over the Wearable data layer.
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+
     // Daily update check in the background
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
