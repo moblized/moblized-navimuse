@@ -36,7 +36,8 @@ import app.navimuse.ui.friendly
 import kotlinx.coroutines.CancellationException
 
 private sealed interface ImportState {
-    data object Starting : ImportState
+    /** Reading the playlist; [waitSeconds] while TIDAL has asked to slow down. */
+    data class Reading(val waitSeconds: Int = 0) : ImportState
     data class Going(val progress: AppViewModel.ImportProgress) : ImportState
     data class Failed(val message: String) : ImportState
 }
@@ -50,10 +51,10 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
     val ui = LocalUi.current
     val player by vm.playerState.collectAsState()
     var attempt by remember { mutableIntStateOf(0) }
-    val state by produceState<ImportState>(ImportState.Starting, key, attempt) {
-        value = ImportState.Starting
+    val state by produceState<ImportState>(ImportState.Reading(), key, attempt) {
+        value = ImportState.Reading()
         try {
-            vm.runImport(key) { value = ImportState.Going(it) }
+            vm.runImport(key, onWait = { value = ImportState.Reading(it) }) { value = ImportState.Going(it) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -63,8 +64,16 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar("Import", solid = true, onBack = onBack)
         when (val s = state) {
-            ImportState.Starting -> Column(Modifier.padding(16.dp)) {
+            is ImportState.Reading -> Column(Modifier.padding(16.dp)) {
                 Text("Reading the playlist…", style = MaterialTheme.typography.bodyLarge)
+                if (s.waitSeconds > 0) {
+                    Text(
+                        "TIDAL asked to slow down, so NaviMuse is waiting ${s.waitSeconds} second${if (s.waitSeconds == 1) "" else "s"} and then carrying on. No need to tap anything.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
             }
             is ImportState.Failed -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

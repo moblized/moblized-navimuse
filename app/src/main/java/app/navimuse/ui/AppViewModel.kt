@@ -867,15 +867,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Reads the songs [key]'s source lists and finds each one in your library, reporting as it
      * goes. Nothing is saved: the import page saves the songs found as a new playlist when asked.
+     * [onWait]: TIDAL asked to slow down, so reading its playlist waits this many seconds (0: going again).
      */
-    suspend fun runImport(key: String, onProgress: (ImportProgress) -> Unit) {
+    suspend fun runImport(key: String, onWait: (Int) -> Unit = {}, onProgress: (ImportProgress) -> Unit) {
         val source = imports[key] ?: throw IllegalStateException("That import is gone. Start it again.")
         val (name, wanted) = when (source) {
             is ImportSource.Tidal -> {
                 val login = app.tidalLogin.value
                     ?: throw IllegalStateException("To read TIDAL links, add your TIDAL Client ID and secret in Settings → TIDAL. Or paste the songs as a list instead.")
                 val id = TidalLinks.playlistId(source.link) ?: throw IllegalStateException("That isn't a TIDAL playlist link.")
-                val playlist = TidalClient(app.http, login).playlist(id)
+                val tidal = TidalClient(app.http, login, onWait = { s -> withContext(Dispatchers.Main) { onWait(s) } })
+                val playlist = tidal.playlist(id)
                 playlist.name to playlist.tracks.map { WantedSong(it.title, it.artists, it.durationSec) }
             }
             is ImportSource.SongList -> source.name to SongLists.parse(source.text)

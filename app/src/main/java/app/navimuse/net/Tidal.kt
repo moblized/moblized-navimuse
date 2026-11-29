@@ -1,6 +1,8 @@
 package app.navimuse.net
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.FormBody
@@ -43,56 +45,99 @@ object TidalLinks {
  * Reads public TIDAL playlists through TIDAL's official API (openapi.tidal.com/v2), signed in as
  * your own developer app with the client-credentials flow: it can read the catalogue and public
  * playlists, never your TIDAL account. Read-only.
+ *
+ * TIDAL only lets a developer app make a few requests in a row. So requests are spaced out, and
+ * when TIDAL says too many requests (HTTP 429), the client waits as long as TIDAL asks
+ * (its Retry-After) and carries on, slowing down from then on. [onWait] hears each wait, in
+ * seconds, and 0 once it's going again.
  */
-class TidalClient(private val http: OkHttpClient, private val login: TidalLogin) {
+class TidalClient(
+    private val http: OkHttpClient,
+    private val login: TidalLogin,
+    private val api: String = API,
+    private val tokenUrl: String = TOKEN_URL,
+    private val onWait: suspend (Int) -> Unit = {},
+    private val maxRetries: Int = MAX_RETRIES,
+) {
     private var token: String? = null
+    private var gapMs = MIN_GAP_MS
+    private var lastCall = 0L
 
-    private fun accessToken(): String {
-        token?.let { return it }
-        val request = Request.Builder()
-            .url(TOKEN_URL)
-            .header("Authorization", Credentials.basic(login.clientId.trim(), login.clientSecret.trim()))
-            .post(FormBody.Builder().add("grant_type", "client_credentials").build())
-            .build()
-        http.newCall(request).execute().use { r ->
-            val body = r.body?.string().orEmpty()
-            if (r.code == 400 || r.code == 401 || r.code == 403) {
-                throw IOException("TIDAL didn't accept your Client ID and secret. Check them in Settings → TIDAL.")
+    private class Answer(val code: Int, val body: String)
+
+    /** Sends [request], spaced out from the last one, waiting and trying again while TIDAL says too many requests. */
+    private suspend fun send(request: Request): Answer {
+        var retries = 0
+        while (true) {
+            val gap = lastCall + gapMs - System.currentTimeMillis()
+            if (gap > 0) delay(gap)
+            lastCall = System.currentTimeMillis()
+            val (code, body, retryAfter) = withContext(Dispatchers.IO) {
+                http.newCall(request).execute().use { r -> Triple(r.code, r.body?.string().orEmpty(), r.header("Retry-After")) }
             }
-            if (!r.isSuccessful) throw IOException("TIDAL's sign-in answered HTTP ${r.code}.")
-            return JSONObject(body).getString("access_token").also { token = it }
+            if (code != 429) return Answer(code, body)
+            if (retries >= maxRetries) {
+                throw IOException("TIDAL still says too many requests after waiting. Try again in a few minutes.")
+            }
+            retries++
+            gapMs = (gapMs * 2).coerceIn(MIN_BACKOFF_GAP_MS, MAX_GAP_MS)
+            val seconds = retryAfterSeconds(retryAfter) ?: (1 shl retries).coerceAtMost(MAX_WAIT_SECONDS)
+            onWait(seconds)
+            delay(seconds * 1000L)
+            onWait(0)
         }
     }
 
-    private fun get(url: HttpUrl): JSONObject {
+    private suspend fun accessToken(): String {
+        token?.let { return it }
+        val request = Request.Builder()
+            .url(tokenUrl)
+            .header("Authorization", Credentials.basic(login.clientId.trim(), login.clientSecret.trim()))
+            .post(FormBody.Builder().add("grant_type", "client_credentials").build())
+            .build()
+        val r = send(request)
+        if (r.code == 400 || r.code == 401 || r.code == 403) {
+            throw IOException("TIDAL didn't accept your Client ID and secret. Check them in Settings → TIDAL.")
+        }
+        if (r.code !in 200..299) throw IOException("TIDAL's sign-in answered HTTP ${r.code}.")
+        return JSONObject(r.body).getString("access_token").also { token = it }
+    }
+
+    private suspend fun get(url: HttpUrl): JSONObject {
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer ${accessToken()}")
             .header("Accept", "application/vnd.api+json")
             .get()
             .build()
-        http.newCall(request).execute().use { r ->
-            val body = r.body?.string().orEmpty()
-            when {
-                r.code == 404 -> throw IOException("TIDAL can't find that playlist. Only public playlists can be read: in TIDAL, make it public, then copy its link again.")
-                r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the request down (HTTP ${r.code}). Only public playlists can be read.")
-                r.code == 429 -> throw IOException("TIDAL says too many requests. Try again in a minute.")
-                !r.isSuccessful -> throw IOException("TIDAL answered HTTP ${r.code}.")
-            }
-            return JSONObject(body)
+        val r = send(request)
+        when {
+            r.code == 404 -> throw IOException("TIDAL can't find that playlist. Only public playlists can be read: in TIDAL, make it public, then copy its link again.")
+            r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the request down (HTTP ${r.code}). Only public playlists can be read.")
+            r.code !in 200..299 -> throw IOException("TIDAL answered HTTP ${r.code}.")
         }
+        return JSONObject(r.body)
+    }
+
+    /** [block]'s answer, or null if it fails (but leaving the page still stops it). */
+    private suspend fun <T> orNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** The playlist's name and songs, in order. */
     suspend fun playlist(id: String, country: String = countryCode()): TidalPlaylist = withContext(Dispatchers.IO) {
-        val name = runCatching {
-            TidalParse.playlistName(get(API.toHttpUrl().newBuilder().addPathSegments("playlists/$id").addQueryParameter("countryCode", country).build()))
-        }.getOrNull()
+        val name = orNull {
+            TidalParse.playlistName(get(api.toHttpUrl().newBuilder().addPathSegments("playlists/$id").addQueryParameter("countryCode", country).build()))
+        }
 
         // The songs, a page at a time, with their details included.
         val order = ArrayList<String>()
         val tracks = HashMap<String, TidalTrack>()
-        var next: HttpUrl? = API.toHttpUrl().newBuilder()
+        var next: HttpUrl? = api.toHttpUrl().newBuilder()
             .addPathSegments("playlists/$id/relationships/items")
             .addQueryParameter("countryCode", country)
             .addQueryParameter("include", "items")
@@ -108,9 +153,9 @@ class TidalClient(private val http: OkHttpClient, private val login: TidalLogin)
         }
 
         // Artist names come with the tracks themselves, a batch at a time.
-        order.distinct().chunked(20).forEach { ids ->
-            runCatching {
-                val url = API.toHttpUrl().newBuilder().addPathSegment("tracks")
+        for (ids in order.distinct().chunked(20)) {
+            orNull {
+                val url = api.toHttpUrl().newBuilder().addPathSegment("tracks")
                     .addQueryParameter("countryCode", country)
                     .addQueryParameter("include", "artists")
                     .apply { ids.forEach { addQueryParameter("filter[id]", it) } }
@@ -127,15 +172,27 @@ class TidalClient(private val http: OkHttpClient, private val login: TidalLogin)
     /** A link TIDAL gives for the next page: absolute, or a path on the API. */
     private fun resolve(link: String): HttpUrl? = when {
         link.startsWith("http") -> link.toHttpUrl()
-        link.startsWith("/v2/") -> ("https://openapi.tidal.com$link").toHttpUrl()
-        link.startsWith("/") -> ("$API$link").toHttpUrl()
-        else -> ("$API/$link").toHttpUrl()
+        link.startsWith("/v2/") -> api.toHttpUrl().resolve(link)
+        link.startsWith("/") -> ("$api$link").toHttpUrl()
+        else -> ("$api/$link").toHttpUrl()
     }
 
     companion object {
         const val API = "https://openapi.tidal.com/v2"
         const val TOKEN_URL = "https://auth.tidal.com/v1/oauth2/token"
         private const val MAX_PAGES = 50
+
+        /** Time between requests to start with, and the least once TIDAL has asked to slow down. */
+        private const val MIN_GAP_MS = 500L
+        private const val MIN_BACKOFF_GAP_MS = 1_000L
+        private const val MAX_GAP_MS = 5_000L
+
+        /** Waits per request before giving up, and the longest single wait without a Retry-After. */
+        const val MAX_RETRIES = 6
+        private const val MAX_WAIT_SECONDS = 30
+
+        /** Seconds to wait from a Retry-After header ("5"); null if it's missing or a date. */
+        fun retryAfterSeconds(header: String?): Int? = header?.trim()?.toIntOrNull()?.coerceIn(1, 60)
 
         fun countryCode(): String = Locale.getDefault().country.takeIf { it.length == 2 } ?: "US"
     }
