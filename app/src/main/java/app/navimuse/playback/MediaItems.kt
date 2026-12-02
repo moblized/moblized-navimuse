@@ -172,7 +172,7 @@ fun browsable(id: String, title: String, subtitle: String? = null, artwork: Uri?
         )
         .build()
 
-/** A tappable action in Android Auto, like "Instant Mix from what's playing". */
+/** A tappable action in Android Auto, like "Song radio" from what's playing. */
 fun playableAction(id: String, title: String, subtitle: String? = null, artwork: Uri? = null): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)

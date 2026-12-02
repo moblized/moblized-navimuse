@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
@@ -132,7 +133,7 @@ fun HomeScreen(vm: AppViewModel) {
             item {
                 InfoCard(
                     title = "AudioMuse-AI isn't answering through Navidrome",
-                    body = "Navidrome didn't report sonic similarity, so Instant Mix may use Last.fm instead (or return nothing). " +
+                    body = "Navidrome didn't report sonic similarity, so Daily Mixes and song radio may use Last.fm instead (or return nothing). " +
                         "Check that the AudioMuse-AI plugin is installed and \"audiomuseai\" is first in ND_AGENTS.",
                     icon = Icons.Filled.Info,
                     tone = CardTone.WARNING,
@@ -333,30 +334,34 @@ fun openShortcut(vm: AppViewModel, ui: app.navimuse.ui.components.UiActions, sc:
     }
 }
 
-/** Instant Mixes seeded from albums you play a lot (or random ones on a new server). */
+/**
+ * Today's Daily Mixes: one from each of a few albums you play a lot, made once a day and kept on
+ * the phone, so they show at once (yesterday's stay until today's are made).
+ */
 @Composable
 private fun MixesForYou(vm: AppViewModel) {
     val ui = LocalUi.current
-    val loaded = rememberLoad("mixes", cache = "home") {
-        vm.api().albumList(AlbumListType.FREQUENT, 10).ifEmpty { vm.api().albumList(AlbumListType.RANDOM, 10) }
-    }
-    SectionHeader("Your Instant Mixes")
-    when (val s = loaded.state) {
-        is Load.Loading -> ShelfPlaceholder(LocalLook.current.cardWidth + 16)
-        is Load.Failed -> ErrorBox(s.message, loaded.retry)
-        is Load.Ok -> if (s.value.isEmpty()) {
-            EmptyBox("Play some music and mixes will show up here.")
-        } else {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(s.value, key = { it.id }) { album -> MixCard(album) { ui.navigate(Route.MixPage(MixSeed.FromAlbum(album))) } }
+    val day by vm.dailyMixes.collectAsState()
+    val error by vm.dailyMixError.collectAsState()
+    LaunchedEffect(Unit) { vm.refreshDailyMixes() }
+    SectionHeader("Your Daily Mixes")
+    val mixes = day?.home.orEmpty()
+    val failed = error
+    when {
+        mixes.isNotEmpty() -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(mixes, key = { _, m -> m.album.id }) { i, m ->
+                MixCard(m.album, number = i + 1) { ui.navigate(Route.MixPage(MixSeed.FromAlbum(m.album))) }
             }
         }
+        failed != null -> ErrorBox(failed, retry = { vm.refreshDailyMixes() })
+        day != null -> EmptyBox("Play some music and Daily Mixes will show up here.")
+        else -> ShelfPlaceholder(LocalLook.current.cardWidth + 16)
     }
 }
 
 /** Album art washed in its own colour, with the artist the mix is built around printed over it. */
 @Composable
-private fun MixCard(album: Album, onClick: () -> Unit) {
+private fun MixCard(album: Album, number: Int, onClick: () -> Unit) {
     val art = rememberArtColor(album.coverArt, album.name)
     val wash = stageColor(art, dark = true)
     val size = (LocalLook.current.cardWidth + 16).dp
@@ -381,7 +386,7 @@ private fun MixCard(album: Album, onClick: () -> Unit) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("Instant Mix", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        Text("Daily Mix $number", style = MaterialTheme.typography.titleSmall, maxLines = 1)
         Text(
             "Starts from ${album.name}",
             style = MaterialTheme.typography.bodySmall,

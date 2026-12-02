@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.scheduler.Requirements
 import app.navimuse.NaviMuseApp
 import app.navimuse.data.Settings
 import app.navimuse.net.Song
+import app.navimuse.net.SongJson
 import app.navimuse.net.SubsonicClient
 import app.navimuse.playback.Media3Db
 import app.navimuse.playback.Streaming
@@ -163,36 +164,7 @@ object Downloads {
     /** Space the downloads take on the phone. */
     fun bytesUsed(context: Context): Long = runCatching { cache(context).cacheSpace }.getOrDefault(0L)
 
-    private fun songJson(s: Song): String = JSONObject()
-        .put("id", s.id).put("title", s.title).put("artist", s.artist).put("artistId", s.artistId ?: "")
-        .put("album", s.album).put("albumId", s.albumId ?: "").put("coverArt", s.coverArt ?: "")
-        .put("duration", s.duration).put("track", s.track).put("disc", s.disc).put("year", s.year)
-        .put("suffix", s.suffix ?: "").put("bitRate", s.bitRate).put("starred", s.starred).put("channels", s.channels)
-        .put("samplingRate", s.samplingRate).put("bitDepth", s.bitDepth).put("size", s.size)
-        .toString()
+    private fun songJson(s: Song): String = SongJson.of(s).toString()
 
-    private fun songFrom(json: String): Song? {
-        val o = JSONObject(json)
-        val id = o.optString("id").ifEmpty { return null }
-        return Song(
-            id = id,
-            title = o.optString("title"),
-            artist = o.optString("artist"),
-            artistId = o.optString("artistId").ifEmpty { null },
-            album = o.optString("album"),
-            albumId = o.optString("albumId").ifEmpty { null },
-            coverArt = o.optString("coverArt").ifEmpty { null },
-            duration = o.optInt("duration"),
-            track = o.optInt("track"),
-            disc = o.optInt("disc"),
-            year = o.optInt("year"),
-            suffix = o.optString("suffix").ifEmpty { null },
-            bitRate = o.optInt("bitRate"),
-            starred = o.optBoolean("starred"),
-            channels = o.optInt("channels"),
-            samplingRate = o.optInt("samplingRate"),
-            bitDepth = o.optInt("bitDepth"),
-            size = o.optLong("size"),
-        )
-    }
+    private fun songFrom(json: String): Song? = SongJson.song(JSONObject(json))
 }

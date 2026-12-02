@@ -37,6 +37,7 @@ import app.navimuse.NaviMuseApp
 import app.navimuse.net.AlbumListType
 import app.navimuse.net.Song
 import app.navimuse.net.SubsonicClient
+import app.navimuse.mixes.DailyMixes
 import app.navimuse.watch.WatchNowPlaying
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -353,7 +354,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Songs to keep going with after [seed], none of them [queued] or blocked: songs that sound
-     * like it (AudioMuse-AI's Instant Mix), else its artist's radio, else songs from its genre,
+     * like it (AudioMuse-AI's song radio), else its artist's radio, else songs from its genre,
      * else anything from your library, so the music never just stops.
      */
     private suspend fun autoplayPicks(api: SubsonicClient, seed: Song, size: Int, queued: Set<String>): List<Song> {
@@ -447,7 +448,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * The buttons beside play/pause in Android Auto (and in the phone's media controls), like
-     * Tidal's: favourite, shuffle, repeat and radio (an Instant Mix from what's playing).
+     * Tidal's: favourite, shuffle, repeat and radio (song radio from what's playing).
      */
     private fun buttons(): ImmutableList<CommandButton> {
         val starred = currentStarred()
@@ -479,7 +480,7 @@ class PlaybackService : MediaLibraryService() {
                 },
                 REPEAT,
             ),
-            button(CommandButton.ICON_RADIO, "Instant Mix", RADIO),
+            button(CommandButton.ICON_RADIO, "Song radio", RADIO),
         )
     }
 
@@ -518,14 +519,24 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Radio: this song, then songs that sound like it (needs AudioMuse-AI behind Navidrome). */
+    /**
+     * Song radio: the song playing keeps playing, and songs that sound like it replace the rest of
+     * the queue (needs AudioMuse-AI behind Navidrome).
+     */
     private fun startRadio() {
-        val seed = player.currentMediaItem?.toSong() ?: return
+        val item = player.currentMediaItem ?: return
+        val seed = item.toSong() ?: return
         scope.launch {
-            val items = runCatching { mix(seed, app.settings.value.mixSize) }.getOrDefault(emptyList())
-            if (items.size < 2) return@launch // Nothing similar came back; keep what's playing.
-            player.setMediaItems(items, 0, C.TIME_UNSET)
-            player.prepare()
+            val items = runCatching { mix(seed, app.settings.value.mixSize) }.getOrDefault(emptyList()).drop(1)
+            if (items.isEmpty()) return@launch // Nothing similar came back; keep what's playing.
+            // Another song came up meanwhile: leave it.
+            if (player.currentMediaItem?.mediaId != item.mediaId) return@launch
+            val index = player.currentMediaItemIndex
+            if (index + 1 < player.mediaItemCount) player.removeMediaItems(index + 1, player.mediaItemCount)
+            if (index > 0) player.removeMediaItems(0, index)
+            player.shuffleModeEnabled = false
+            player.addMediaItems(items)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
         }
     }
@@ -577,7 +588,10 @@ class PlaybackService : MediaLibraryService() {
             }
             mediaId == MediaIds.SHUFFLE_ALL -> return Blocklist.allowed(api.randomSongs(100)).map { it.item() } to 0
             mediaId.startsWith(MediaIds.MIX_ALBUM_PREFIX) -> {
-                val songs = api.album(mediaId.removePrefix(MediaIds.MIX_ALBUM_PREFIX)).songs
+                val albumId = mediaId.removePrefix(MediaIds.MIX_ALBUM_PREFIX)
+                // Today's Daily Mix from this album, as the app shows it.
+                DailyMixes.find(albumId)?.let { daily -> return Blocklist.allowed(daily.songs).map { it.item() } to 0 }
+                val songs = api.album(albumId).songs
                 val seed = songs.randomOrNull() ?: return null
                 return mix(seed, mixSize) to 0
             }
@@ -612,17 +626,32 @@ class PlaybackService : MediaLibraryService() {
                 browsable(MediaIds.STARRED, "Favourites"),
             )
             parentId == MediaIds.MIXES -> buildList {
-                add(playableAction(MediaIds.MIX_NOW, "Instant Mix", "Songs that sound like what's playing"))
+                add(playableAction(MediaIds.MIX_NOW, "Song radio", "Songs that sound like what's playing"))
                 add(playableAction(MediaIds.SHUFFLE_ALL, "Shuffle everything"))
-                api.albumList(AlbumListType.FREQUENT, size = 8).forEach { a ->
-                    add(
-                        playableAction(
-                            MediaIds.MIX_ALBUM_PREFIX + a.id,
-                            "Mix: ${a.name}",
-                            a.artist,
-                            api.coverUrl(a.coverArt, 300)?.let(Uri::parse),
-                        ),
-                    )
+                // Today's Daily Mixes, as Home shows them (or mixes from albums you play a lot).
+                val daily = DailyMixes.day.value?.home.orEmpty()
+                if (daily.isNotEmpty()) {
+                    daily.forEachIndexed { i, m ->
+                        add(
+                            playableAction(
+                                MediaIds.MIX_ALBUM_PREFIX + m.album.id,
+                                "Daily Mix ${i + 1}",
+                                "${m.album.artist} · ${m.album.name}",
+                                api.coverUrl(m.album.coverArt, 300)?.let(Uri::parse),
+                            ),
+                        )
+                    }
+                } else {
+                    api.albumList(AlbumListType.FREQUENT, size = 8).forEach { a ->
+                        add(
+                            playableAction(
+                                MediaIds.MIX_ALBUM_PREFIX + a.id,
+                                "Daily Mix: ${a.name}",
+                                a.artist,
+                                api.coverUrl(a.coverArt, 300)?.let(Uri::parse),
+                            ),
+                        )
+                    }
                 }
             }
             parentId == MediaIds.RECENT -> api.albumList(AlbumListType.NEWEST, size = 50).map { it.toBrowsable(api) }
@@ -769,7 +798,7 @@ class PlaybackService : MediaLibraryService() {
         val FAVOURITE = SessionCommand("app.navimuse.FAVOURITE", Bundle.EMPTY)
         private val SHUFFLE = SessionCommand("app.navimuse.SHUFFLE", Bundle.EMPTY)
         private val REPEAT = SessionCommand("app.navimuse.REPEAT", Bundle.EMPTY)
-        /** Radio: an Instant Mix from the song playing. */
+        /** Song radio from the song playing. */
         val RADIO = SessionCommand("app.navimuse.RADIO", Bundle.EMPTY)
     }
 }

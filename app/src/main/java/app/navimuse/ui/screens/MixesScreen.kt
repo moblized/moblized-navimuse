@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -164,9 +165,9 @@ fun MixesScreen(vm: AppViewModel) {
                 InfoCard(
                     title = if (sonicOn) "Sonic analysis is on" else "Sonic analysis not detected",
                     body = if (sonicOn) {
-                        "Navidrome's AudioMuse-AI plugin is active: Instant Mix, similar songs and song paths come from how your music actually sounds."
+                        "Navidrome's AudioMuse-AI plugin is active: Daily Mixes, song radio, similar songs and song paths come from how your music actually sounds."
                     } else {
-                        "Navidrome didn't report the AudioMuse-AI plugin, so song paths won't work and Instant Mix may come from Last.fm. " +
+                        "Navidrome didn't report the AudioMuse-AI plugin, so song paths won't work and Daily Mixes and song radio may come from Last.fm. " +
                             "Install the plugin and put \"audiomuseai\" first in ND_AGENTS."
                     },
                     icon = if (sonicOn) Icons.Filled.CheckCircle else Icons.Filled.Info,
@@ -218,8 +219,8 @@ fun MixesScreen(vm: AppViewModel) {
                 }
             }
 
-            // Instant Mix
-            item { SectionHeader("Instant Mix") }
+            // Song radio
+            item { SectionHeader("Song radio") }
             item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -229,7 +230,7 @@ fun MixesScreen(vm: AppViewModel) {
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         player.current?.song?.let { now ->
-                            ActionPill("From what's playing", Icons.Filled.AutoAwesome, primary = true) { ui.navigate(Route.MixPage(MixSeed.FromSong(now))) }
+                            ActionPill("From what's playing", Icons.Filled.Radio, primary = true) { vm.songRadio(now) }
                         }
                         ActionPill("Pick a song", Icons.Filled.Search) { picking = Pick.MIX_SEED }
                         ActionPill("Surprise me", Icons.Filled.Shuffle) { ui.navigate(Route.MixPage(MixSeed.Surprise())) }
@@ -379,9 +380,9 @@ fun MixesScreen(vm: AppViewModel) {
     }
 
     when (picking) {
-        Pick.MIX_SEED -> SongPickerDialog("Mix from which song?", onDismiss = { picking = null }) {
+        Pick.MIX_SEED -> SongPickerDialog("Radio from which song?", onDismiss = { picking = null }) {
             picking = null
-            ui.navigate(Route.MixPage(MixSeed.FromSong(it)))
+            vm.songRadio(it)
         }
         Pick.PATH_START -> SongPickerDialog("Start the path at…", onDismiss = { picking = null }) {
             picking = null

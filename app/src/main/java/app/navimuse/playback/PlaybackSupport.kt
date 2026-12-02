@@ -10,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.SimpleCache
 import app.navimuse.data.Store
 import java.util.TreeSet
@@ -70,6 +71,22 @@ object AudioCache {
         val c = get(context)
         return runCatching { c.cacheSpace to c.keys.size }.getOrDefault(0L to 0)
     }
+
+    /**
+     * The bitrate (0 = the original file) of a whole copy of [songId] in the cache, trying [wanted]
+     * first, or null if there's none. Only looks once the cache is open (never waits for it).
+     */
+    fun wholeCopyKbps(songId: String, wanted: Int): Int? {
+        val c = cache ?: return null
+        // Same keys as streamKey: "id@kbps".
+        return (listOf(wanted) + app.navimuse.data.Quality.entries.map { it.kbps }).distinct()
+            .firstOrNull { kbps -> isWhole(c, "$songId@$kbps") }
+    }
+
+    private fun isWhole(c: Cache, key: String): Boolean = runCatching {
+        val length = ContentMetadata.getContentLength(c.getContentMetadata(key))
+        length > 0 && c.isCached(key, 0, length)
+    }.getOrDefault(false)
 
     /** Empties the cache. Downloads are kept elsewhere and stay. */
     fun clear(context: Context) {

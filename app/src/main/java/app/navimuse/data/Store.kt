@@ -59,6 +59,8 @@ data class Settings(
     val cacheAhead: Int = 5,
     /** Cache ahead on mobile data too (otherwise only on Wi-Fi). */
     val cacheAheadMobile: Boolean = false,
+    /** Keep each day's Daily Mixes in the cache as soon as they're made. */
+    val cacheDailyMixes: Boolean = true,
     /** Most the cache may use, in MB; the least recently played songs go first. */
     val cacheLimitMb: Int = 2048,
 )
@@ -174,6 +176,7 @@ class Store(context: Context) {
         cacheWholeSong = prefs.getBoolean("cacheWholeSong", true),
         cacheAhead = prefs.getInt("cacheAhead", 5),
         cacheAheadMobile = prefs.getBoolean("cacheAheadMobile", false),
+        cacheDailyMixes = prefs.getBoolean("cacheDailyMixes", true),
         cacheLimitMb = prefs.getInt("cacheLimitMb", 2048),
     )
 
@@ -200,6 +203,7 @@ class Store(context: Context) {
             .putBoolean("cacheWholeSong", s.cacheWholeSong)
             .putInt("cacheAhead", s.cacheAhead)
             .putBoolean("cacheAheadMobile", s.cacheAheadMobile)
+            .putBoolean("cacheDailyMixes", s.cacheDailyMixes)
             .putInt("cacheLimitMb", s.cacheLimitMb)
             .apply()
     }
