@@ -102,7 +102,7 @@ class PlayerConnection(private val app: NaviMuseApp) {
     /** Favourites the song playing, or takes it out (as the notification's heart does). */
     fun toggleFavourite() = withController { it.sendCustomCommand(PlaybackService.FAVOURITE, android.os.Bundle.EMPTY) }
 
-    /** Radio: an Instant Mix from the song playing. */
+    /** Song radio from the song playing: it keeps playing, and songs like it follow. */
     fun startRadio() = withController { it.sendCustomCommand(PlaybackService.RADIO, android.os.Bundle.EMPTY) }
 
     private fun withController(action: (MediaController) -> Unit) {
@@ -134,6 +134,30 @@ class PlayerConnection(private val app: NaviMuseApp) {
             c.play()
         }
         _state.update { it.copy(error = null) }
+    }
+
+    /**
+     * Keeps the song playing and puts [songs] after it in place of the rest of the queue (song
+     * radio from what's playing), in order.
+     */
+    fun keepPlayingThen(songs: List<Song>) {
+        val list = items(songs)
+        if (list.isEmpty()) return
+        withController { c ->
+            if (c.mediaItemCount == 0) {
+                c.setMediaItems(list)
+                c.prepare()
+                c.play()
+                return@withController
+            }
+            val index = c.currentMediaItemIndex
+            if (index + 1 < c.mediaItemCount) c.removeMediaItems(index + 1, c.mediaItemCount)
+            if (index > 0) c.removeMediaItems(0, index)
+            c.shuffleModeEnabled = false
+            c.addMediaItems(list)
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            c.play()
+        }
     }
 
     fun playNext(songs: List<Song>) {

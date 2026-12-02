@@ -208,7 +208,7 @@ class SubsonicClient(
 
     // --- AudioMuse-AI, through Navidrome's plugin -------------------------------------------------
 
-    /** Instant Mix: songs that sound like this song (or album / artist). */
+    /** Song radio and Daily Mixes: songs that sound like this song (or album / artist). */
     suspend fun similarSongs(id: String, count: Int = 50): List<Song> =
         Parse.songList(call("getSimilarSongs", listOf("id" to id, "count" to count.toString())), "similarSongs")
 

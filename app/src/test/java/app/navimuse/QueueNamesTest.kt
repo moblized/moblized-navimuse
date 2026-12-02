@@ -14,9 +14,9 @@ class QueueNamesTest {
     private val nov2 = Calendar.getInstance().apply { set(2026, Calendar.NOVEMBER, 2) }.time
 
     @Test
-    fun instantMixQueueIsNamedAfterTheMix() {
-        assertEquals("Instant Mix: Bohemian Rhapsody", queuePlaylistName(PlaySource("Instant Mix: Bohemian Rhapsody"), nov2, Locale.US))
-        assertEquals("Instant Mix: Abbey Road", queuePlaylistName(PlaySource("Instant Mix: Abbey Road", Route.AlbumPage("al-1")), nov2, Locale.US))
+    fun mixQueueIsNamedAfterTheMix() {
+        assertEquals("Bohemian Rhapsody radio", queuePlaylistName(PlaySource("Bohemian Rhapsody radio"), nov2, Locale.US))
+        assertEquals("Daily Mix: Abbey Road", queuePlaylistName(PlaySource("Daily Mix: Abbey Road", Route.AlbumPage("al-1")), nov2, Locale.US))
     }
 
     @Test

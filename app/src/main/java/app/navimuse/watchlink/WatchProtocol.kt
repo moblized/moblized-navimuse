@@ -35,7 +35,7 @@ object WatchProtocol {
         const val PREVIOUS = "previous"
         const val FAVOURITE = "favourite"
 
-        /** An Instant Mix from the song playing. */
+        /** Song radio from the song playing (it keeps playing; songs like it follow). */
         const val RADIO = "radio"
         const val VOLUME_UP = "volume_up"
         const val VOLUME_DOWN = "volume_down"

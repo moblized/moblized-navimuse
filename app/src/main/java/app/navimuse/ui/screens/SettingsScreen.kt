@@ -233,7 +233,7 @@ private fun GeneralSettings(vm: AppViewModel, onLogOut: () -> Unit) {
     )
 }
 
-/** Playback: streaming quality, Instant Mix length, Dolby, sound effects, play reports. */
+/** Playback: streaming quality, mix and radio length, Dolby, sound effects, play reports. */
 @Composable
 private fun PlaybackSettings(vm: AppViewModel) {
     val settings by vm.settings.collectAsState()
@@ -262,7 +262,7 @@ private fun PlaybackSettings(vm: AppViewModel) {
         Route.Trash,
     )
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("Instant Mix length: ${settings.mixSize} songs", style = MaterialTheme.typography.bodyLarge)
+        Text("Daily Mix and radio length: ${settings.mixSize} songs", style = MaterialTheme.typography.bodyLarge)
         Slider(
             value = settings.mixSize.toFloat(),
             onValueChange = { v -> vm.updateSettings { it.copy(mixSize = (v / 10).toInt() * 10) } },
@@ -555,6 +555,15 @@ private fun AutoCacheSettings(vm: AppViewModel) {
             "Otherwise whole songs and songs ahead are cached on Wi-Fi only; on mobile data just the start of the next song loads.",
             settings.cacheAheadMobile,
         ) { on -> vm.updateSettings { it.copy(cacheAheadMobile = on) } }
+        SwitchRow(
+            "Cache Daily Mixes",
+            "Each day's Daily Mixes are cached as soon as they're made (on Wi-Fi, unless the switch above is on), " +
+                "so they start instantly and play without a connection. They use up to half the cache.",
+            settings.cacheDailyMixes,
+        ) { on ->
+            vm.updateSettings { it.copy(cacheDailyMixes = on) }
+            if (on) vm.refreshDailyMixes()
+        }
     }
     ListItem(
         headlineContent = { Text("Cache size limit") },
@@ -757,7 +766,7 @@ private fun AudioMuseSettings(vm: AppViewModel) {
 
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Instant Mix, similar songs and song paths already work through Navidrome's AudioMuse-AI plugin. " +
+            "Daily Mixes, song radio, similar songs and song paths already work through Navidrome's AudioMuse-AI plugin. " +
                 "Add AudioMuse-AI here only for mood search. The app sends it searches and nothing else; its clean-up, clustering and delete functions are blocked.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

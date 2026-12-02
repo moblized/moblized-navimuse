@@ -96,6 +96,7 @@ class NaviMuseApp : Application() {
         app.navimuse.data.DeletedPlaylists.init(this)
         // Songs deleted away from home: keep checking (on Wi-Fi) until they're in the Trash.
         app.navimuse.data.TrashQueue.init(this)
+        app.navimuse.mixes.DailyMixes.init(this)
         // Songs marked because they wouldn't play (NaviMuse no longer looks for those): only the
         // ones you deleted stay hidden.
         app.navimuse.data.GhostSongs.forgetFound()
@@ -104,6 +105,8 @@ class NaviMuseApp : Application() {
         // Loads the list of downloads, so songs saved on the phone play from it straight away.
         Downloads.manager(this)
         UpdateWorker.schedule(this, _settings.value.autoUpdate)
+        // Each morning: the day's Daily Mixes, made and cached before you open the app.
+        app.navimuse.mixes.DailyMixWorker.schedule(this)
         Updater.restoreReady(this)
     }
 
@@ -132,6 +135,7 @@ class NaviMuseApp : Application() {
         store.saveServer(baseUrl, username, password)
         // Pages kept from another server (or sign-in) mustn't show.
         app.navimuse.ui.components.LoadCache.clear()
+        app.navimuse.mixes.DailyMixes.clear()
         _login.value = store.server()
     }
 
@@ -142,6 +146,7 @@ class NaviMuseApp : Application() {
         Dolby.clear()
         store.clearServer()
         app.navimuse.ui.components.LoadCache.clear()
+        app.navimuse.mixes.DailyMixes.clear()
         _login.value = null
         _serverInfo.value = null
     }
@@ -186,9 +191,30 @@ class NaviMuseApp : Application() {
      * Stream bitrate for this song: the original file for Dolby Atmos and surround songs (a
      * converted copy would be plain stereo), otherwise the setting for the current network.
      */
-    fun bitrateFor(song: Song): Int =
-        Convert.preferred(song)
-            ?: if (_settings.value.dolbyOriginal && Dolby.labelFor(song) != null) 0 else currentMaxBitRate()
+    fun bitrateFor(song: Song): Int {
+        Convert.preferred(song)?.let { return it }
+        if (_settings.value.dolbyOriginal && Dolby.labelFor(song) != null) return 0
+        val wanted = currentMaxBitRate()
+        return cachedInstead(song.id, wanted) ?: wanted
+    }
+
+    /**
+     * A whole copy already in the cache at another quality plays instead, from the phone: on
+     * mobile data always (Daily Mixes cached on Wi-Fi then use no data), on Wi-Fi only when it's
+     * as good as what would stream.
+     */
+    private fun cachedInstead(songId: String, wanted: Int): Int? {
+        if (Downloads.isDownloaded(songId)) return null
+        val cached = app.navimuse.playback.AudioCache.wholeCopyKbps(songId, wanted) ?: return null
+        if (cached == wanted) return null
+        val asGood = cached == 0 || (wanted != 0 && cached >= wanted)
+        return if (asGood || !unmetered()) cached else null
+    }
+
+    private fun unmetered(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        return cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+    }
 
     fun downloadBitrateFor(song: Song): Int =
         Convert.preferred(song)

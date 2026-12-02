@@ -176,7 +176,7 @@ private fun ActionsRow(content: @Composable RowScope.() -> Unit) {
     )
 }
 
-/** Round icon buttons under a header: favourite, Instant Mix, more. */
+/** Round icon buttons under a header: favourite, Daily Mix, more. */
 @Composable
 private fun IconsRow(content: @Composable RowScope.() -> Unit) {
     Row(
@@ -250,7 +250,7 @@ fun AlbumScreen(vm: AppViewModel, albumId: String, onBack: () -> Unit) {
                     IconsRow {
                         StarAction(a.id, SubsonicClient.StarKind.ALBUM, a.starred)
                         DownloadAction(songs, onDownload = { vm.download(songs) }, onRemove = { vm.removeDownloads(songs) })
-                        CircleAction(Icons.Filled.AutoAwesome, "Instant Mix") { ui.navigate(Route.MixPage(MixSeed.FromAlbum(a))) }
+                        CircleAction(Icons.Filled.AutoAwesome, "Daily Mix") { ui.navigate(Route.MixPage(MixSeed.FromAlbum(a))) }
                         MoreAction(songs)
                     }
                     ActionsRow {
@@ -428,7 +428,8 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
                             onRemove = { vm.setPlaylistAutoDownload(p, songs, false) },
                         )
                         if (songs.isNotEmpty()) {
-                            CircleAction(Icons.Filled.AutoAwesome, "Instant Mix") { ui.navigate(Route.MixPage(MixSeed.FromSong(songs.random()))) }
+                            // Radio from one of its songs, playing at once.
+                            CircleAction(Icons.Filled.Radio, "Playlist radio") { vm.songRadio(songs.random()) }
                         }
                         CircleAction(Icons.Filled.ContentCopy, "Copy playlist") {
                             ui.saveAsPlaylist(songs, "${app.navimuse.net.PlaylistNames.pretty(p.name)} copy")

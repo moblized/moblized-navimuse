@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.Button
@@ -533,7 +534,9 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
     val downloadsState = vm.downloads.collectAsState()
     val saved by remember(song.id) { derivedStateOf { downloadsState.value[song.id] != null } }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        MenuItem("Instant Mix", Icons.Filled.AutoAwesome) { onDismiss(); ui.navigate(Route.MixPage(MixSeed.FromSong(song))) }
+        // Song radio plays at once; "Go to song radio" shows it first (the same songs).
+        MenuItem("Song radio", Icons.Filled.Radio) { onDismiss(); vm.songRadio(song) }
+        MenuItem("Go to song radio", Icons.Filled.AutoAwesome) { onDismiss(); ui.navigate(Route.MixPage(MixSeed.FromSong(song))) }
         if (info?.sonicSimilarity == true) {
             MenuItem("Similar songs", Icons.Filled.Waves) { onDismiss(); ui.navigate(Route.Similar(song)) }
         }

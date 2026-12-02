@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shuffle
@@ -53,8 +54,8 @@ import app.navimuse.ui.formatTotal
 import app.navimuse.ui.icons.Icon
 
 /**
- * An Instant Mix, Spotify-style: the mix opens as a page and nothing plays until you press Play
- * (or tap a song). "New mix" makes another one from the same start.
+ * A mix as a page, Spotify-style: a Daily Mix, a song radio or a surprise. Nothing plays until you
+ * press Play (or tap a song). "New mix" makes another one from the same start.
  */
 @Composable
 fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
@@ -63,7 +64,7 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
     var fresh by remember { mutableStateOf(false) }
     val loaded = rememberLoad("mix", seed.key) { vm.mix(seed, fresh).also { fresh = false } }
     Column(Modifier.fillMaxSize()) {
-        FloatingTopBar("Instant Mix", solid = true, onBack = onBack)
+        FloatingTopBar(seed.kind, solid = true, onBack = onBack)
         LoadBox(loaded) { mix ->
             val cover = (seed as? MixSeed.FromAlbum)?.album?.coverArt ?: mix.first.coverArt
             val wash = stageColor(rememberArtColor(cover, mix.name), MaterialTheme.colorScheme.background.luminance() < 0.5f)
@@ -79,7 +80,7 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
                         Box {
                             Cover(cover, size = 220.dp, placeholder = Icons.Filled.Album, seed = mix.name)
                             Icon(
-                                Icons.Filled.AutoAwesome,
+                                if (seed is MixSeed.FromSong) Icons.Filled.Radio else Icons.Filled.AutoAwesome,
                                 null,
                                 tint = Color.White,
                                 modifier = Modifier.align(Alignment.TopStart).padding(10.dp).size(22.dp),
@@ -87,7 +88,7 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
                         }
                         Spacer(Modifier.height(16.dp))
                         Text(
-                            mix.name.removePrefix("Instant Mix: "),
+                            mix.title,
                             style = MaterialTheme.typography.headlineMedium,
                             textAlign = TextAlign.Center,
                             maxLines = 2,

@@ -15,18 +15,22 @@ class MixTest {
         Song(id, title, "Fall Of Envy", "ar-1", "Poetic Rage", "al-1", null, 200, 1, 1, 2009, "flac", 900, false)
 
     @Test
-    fun aSongMixIsNamedAfterTheSong() {
+    fun songRadioIsNamedAfterTheSong() {
         val mix = Mix(MixSeed.FromSong(song("s1")), song("s1"), listOf(song("s1"), song("s2", "Other")))
-        assertEquals("Instant Mix: White Flag", mix.name)
+        assertEquals("White Flag radio", mix.name)
+        assertEquals("White Flag", mix.title)
+        assertEquals("Song radio", mix.seed.kind)
         assertEquals("Based on White Flag by Fall Of Envy", mix.basedOn)
         assertTrue(mix.found)
     }
 
     @Test
-    fun anAlbumMixIsNamedAfterTheAlbum() {
+    fun aDailyMixIsNamedAfterTheAlbum() {
         val album = Album("al-1", "Poetic Rage", "Fall Of Envy", "ar-1", null, 10, 2400, 2009, "Metal", false)
         val mix = Mix(MixSeed.FromAlbum(album), song("s3", "Track Three"), listOf(song("s3", "Track Three")))
-        assertEquals("Instant Mix: Poetic Rage", mix.name)
+        assertEquals("Daily Mix: Poetic Rage", mix.name)
+        assertEquals("Poetic Rage", mix.title)
+        assertEquals("Daily Mix", mix.seed.kind)
         assertEquals("Based on Poetic Rage by Fall Of Envy", mix.basedOn)
         // Nothing similar came back: just the song it started from.
         assertFalse(mix.found)

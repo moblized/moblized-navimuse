@@ -85,7 +85,7 @@ enum class MiniStyle(val label: String) { DOCKED("Docked"), FLOATING("Floating")
 enum class HomeSection(val label: String) {
     SHORTCUTS("Shuffle and mix buttons"),
     RECENTLY_PLAYED("Recently played"),
-    MIXES("Your Instant Mixes"),
+    MIXES("Your Daily Mixes"),
     RECENTLY_ADDED("Recently added"),
     MOST_PLAYED("Most played"),
     DISCOVER("Discover"),

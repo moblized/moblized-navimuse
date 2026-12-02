@@ -16,6 +16,8 @@ import app.navimuse.data.Mood
 import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
+import app.navimuse.mixes.DailyMixCache
+import app.navimuse.mixes.DailyMixes
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
@@ -138,6 +140,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (login.value == null) return
         player.connect()
         if (serverInfo.value == null) refreshServerInfo()
+        refreshDailyMixes()
         // Favourites to download: looked at every few minutes, not on every return to the app
         // (starring a song downloads it straight away anyway).
         val now = System.currentTimeMillis()
@@ -318,21 +321,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun mixSize() = settings.value.mixSize
 
-    /** Instant Mixes made this session, so going back to one shows the same songs. */
+    /** Song radios and surprises made this session, so going back to one shows the same songs. */
     private val mixes = HashMap<String, Mix>()
 
     /**
-     * The Instant Mix for [seed]: the song it starts from, then songs that sound like it. Made once
-     * and kept (ask for [fresh] to make a new one). Nothing plays; the mix page has a Play button.
+     * The mix for [seed]: the song it starts from, then songs that sound like it. Made once and
+     * kept (ask for [fresh] to make a new one): a Daily Mix for the day, on the phone (it opens
+     * offline too), others for this session. Nothing plays; the mix page has a Play button.
      */
     suspend fun mix(seed: MixSeed, fresh: Boolean = false): Mix {
+        if (seed is MixSeed.FromAlbum) {
+            if (!fresh) DailyMixes.find(seed.album.id)?.let { return Mix(seed, it.songs.first(), it.songs) }
+            val saved = DailyMixes.make(api(), seed.album, mixSize())
+            DailyMixes.keep(saved)
+            return Mix(seed, saved.songs.first(), saved.songs)
+        }
         if (!fresh) synchronized(mixes) { mixes[seed.key] }?.let { return it }
         val first = when (seed) {
             is MixSeed.FromSong -> seed.song
-            is MixSeed.FromAlbum -> Blocklist.allowed(api().album(seed.album.id).songs).randomOrNull()
-                ?: throw IllegalStateException("This album has no songs to start a mix from.")
             is MixSeed.Surprise -> Blocklist.allowed(api().randomSongs(5)).firstOrNull()
                 ?: throw IllegalStateException("Your library has no songs to start a mix from.")
+            is MixSeed.FromAlbum -> error("handled above")
         }
         val similar = Blocklist.allowed(api().similarSongs(first.id, mixSize())).filter { it.id != first.id }
         val mix = Mix(seed, first, listOf(first) + similar)
@@ -343,6 +352,60 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Plays a mix from its page. */
     fun playMix(mix: Mix, index: Int = 0, shuffle: Boolean = false) =
         play(mix.songs, index, shuffle, from = PlaySource(mix.name, Route.MixPage(mix.seed)))
+
+    /**
+     * Song radio, playing at once: [song], then songs that sound like it. When [song] is the one
+     * playing, it keeps playing and the radio follows. "Go to song radio" shows the same songs.
+     */
+    fun songRadio(song: Song) = action("Starting song radio…") {
+        val mix = mix(MixSeed.FromSong(song))
+        if (!mix.found) {
+            say("No similar songs came back for \"${song.title}\". Has AudioMuse-AI analysed it yet?")
+            return@action
+        }
+        if (playerState.value.current?.song?.id == song.id) {
+            _source.value = PlaySource(mix.name, Route.MixPage(mix.seed))
+            player.keepPlayingThen(GhostSongs.playable(mix.songs.drop(1)))
+            say("Song radio: songs like \"${song.title}\" play next")
+        } else {
+            playMix(mix)
+        }
+    }
+
+    // --- Daily Mixes -----------------------------------------------------------------------
+
+    /** The latest Daily Mixes made (today's, or older ones until today's are made). */
+    val dailyMixes: StateFlow<DailyMixes.Day?> = DailyMixes.day
+
+    private val _dailyMixError = MutableStateFlow<String?>(null)
+
+    /** Why today's Daily Mixes couldn't be made, when there are none to show. */
+    val dailyMixError: StateFlow<String?> = _dailyMixError.asStateFlow()
+
+    private var makingDailyMixes = false
+
+    /** Makes today's Daily Mixes if they aren't made yet, then caches them (if that's on). */
+    fun refreshDailyMixes() {
+        val api = app.api() ?: return
+        if (makingDailyMixes) return
+        if (DailyMixes.madeToday()) {
+            DailyMixes.day.value?.let { DailyMixCache.start(app, it) }
+            return
+        }
+        makingDailyMixes = true
+        _dailyMixError.value = null
+        viewModelScope.launch {
+            try {
+                DailyMixes.refresh(api, mixSize())?.let { DailyMixCache.start(app, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _dailyMixError.value = friendly(e)
+            } finally {
+                makingDailyMixes = false
+            }
+        }
+    }
 
     fun artistRadio(artist: Artist) = action("Starting artist radio…") {
         val songs = Blocklist.allowed(api().similarSongsByArtist(artist.id, mixSize()))
