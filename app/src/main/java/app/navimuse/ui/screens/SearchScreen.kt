@@ -76,6 +76,28 @@ fun SearchScreen(vm: AppViewModel) {
     var result by remember { mutableStateOf<SearchResult?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val tidalApp by vm.tidalLogin.collectAsState()
+    val tidarr by vm.tidarrLogin.collectAsState()
+    val downloads by vm.tidarrDownloads.collectAsState()
+    var tidal by remember { mutableStateOf<TidalLookup>(TidalLookup.Off) }
+
+    // TIDAL too, a little after typing stops (its limits are tight), when there's a TIDAL app.
+    LaunchedEffect(query, tidalApp) {
+        val q = query.trim()
+        if (q.length < 3 || tidalApp == null) {
+            tidal = TidalLookup.Off
+            return@LaunchedEffect
+        }
+        delay(700)
+        tidal = TidalLookup.Searching
+        tidal = try {
+            vm.searchTidal(q)?.let { TidalLookup.Found(it) } ?: TidalLookup.Off
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TidalLookup.Failed(friendly(e))
+        }
+    }
 
     LaunchedEffect(query) {
         val q = query.trim()
@@ -125,39 +147,60 @@ fun SearchScreen(vm: AppViewModel) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
         val r = result
+        val onTidal = tidal != TidalLookup.Off
         when {
-            error != null -> ErrorBox(error.orEmpty(), retry = null)
-            r == null -> GenreBrowser(vm)
-            r.isEmpty -> EmptyBox("Nothing found for \"${query.trim()}\".")
+            error != null && !onTidal -> ErrorBox(error.orEmpty(), retry = null)
+            r == null && !onTidal -> GenreBrowser(vm)
+            r != null && r.isEmpty && !onTidal -> EmptyBox("Nothing found for \"${query.trim()}\".")
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                if (r.songs.isNotEmpty()) {
-                    item { SectionHeader("Tracks") }
-                    itemsIndexed(r.songs.take(5), key = { _, s -> "top-${s.id}" }) { i, s ->
-                        SongRow(s, onPlay = { vm.play(r.songs, i) }, isCurrent = player.current?.song?.id == s.id)
+                if (r == null || r.isEmpty) {
+                    item(key = "library-none") {
+                        Text(
+                            error ?: if (r == null) "Searching your library…" else "Nothing in your library for \"${query.trim()}\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
                 }
-                if (r.artists.isNotEmpty()) {
-                    item { SectionHeader("Artists") }
-                    item {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(r.artists, key = { it.id }) { a -> ArtistBubble(a) { ui.navigate(Route.ArtistPage(a.id)) } }
+                if (r != null) {
+                    if (r.songs.isNotEmpty()) {
+                        item { SectionHeader("Tracks") }
+                        itemsIndexed(r.songs.take(5), key = { _, s -> "top-${s.id}" }) { i, s ->
+                            SongRow(s, onPlay = { vm.play(r.songs, i) }, isCurrent = player.current?.song?.id == s.id)
+                        }
+                    }
+                    if (r.artists.isNotEmpty()) {
+                        item { SectionHeader("Artists") }
+                        item {
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(r.artists, key = { it.id }) { a -> ArtistBubble(a) { ui.navigate(Route.ArtistPage(a.id)) } }
+                            }
+                        }
+                    }
+                    if (r.albums.isNotEmpty()) {
+                        item { SectionHeader("Albums") }
+                        item {
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(r.albums, key = { it.id }) { a -> AlbumCard(a) { ui.navigate(Route.AlbumPage(a.id)) } }
+                            }
+                        }
+                    }
+                    if (r.songs.size > 5) {
+                        item { SectionHeader("More tracks") }
+                        itemsIndexed(r.songs.drop(5), key = { _, s -> "more-${s.id}" }) { i, s ->
+                            SongRow(s, onPlay = { vm.play(r.songs, i + 5) }, isCurrent = player.current?.song?.id == s.id)
                         }
                     }
                 }
-                if (r.albums.isNotEmpty()) {
-                    item { SectionHeader("Albums") }
-                    item {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(r.albums, key = { it.id }) { a -> AlbumCard(a) { ui.navigate(Route.AlbumPage(a.id)) } }
-                        }
-                    }
-                }
-                if (r.songs.size > 5) {
-                    item { SectionHeader("More tracks") }
-                    itemsIndexed(r.songs.drop(5), key = { _, s -> "more-${s.id}" }) { i, s ->
-                        SongRow(s, onPlay = { vm.play(r.songs, i + 5) }, isCurrent = player.current?.song?.id == s.id)
-                    }
-                }
+                tidalResults(
+                    lookup = tidal,
+                    librarySongs = r?.songs.orEmpty(),
+                    libraryAlbums = r?.albums.orEmpty(),
+                    downloads = downloads,
+                    tidarrReady = tidarr != null,
+                    onDownload = vm::downloadWithTidarr,
+                )
             }
         }
     }

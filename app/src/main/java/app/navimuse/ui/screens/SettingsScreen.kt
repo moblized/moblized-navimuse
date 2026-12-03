@@ -67,6 +67,7 @@ import app.navimuse.BuildConfig
 import app.navimuse.data.DetailsStyle
 import app.navimuse.data.Quality
 import app.navimuse.data.ThemeMode
+import app.navimuse.net.ServerUrl
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.Route
 import app.navimuse.ui.friendly
@@ -209,6 +210,10 @@ private fun GeneralSettings(vm: AppViewModel, onLogOut: () -> Unit) {
     HorizontalDivider()
     Group("TIDAL (optional)")
     TidalSettings(vm)
+
+    HorizontalDivider()
+    Group("Tidarr (optional)")
+    TidarrSettings(vm)
 
     HorizontalDivider()
     Group("Music folder (SMB, optional)")
@@ -715,8 +720,9 @@ private fun TidalSettings(vm: AppViewModel) {
     var showSecret by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "To import TIDAL playlists from a link: sign in at developer.tidal.com, open the Dashboard, create an app (any name), " +
-                "and copy its Client ID and Client Secret here. It reads public playlists only and never touches your TIDAL account. " +
+            "To import TIDAL playlists from a link, and to search TIDAL in Search: sign in at developer.tidal.com, open the Dashboard, " +
+                "create an app (any name), and copy its Client ID and Client Secret here. It reads TIDAL's catalogue and public playlists only " +
+                "and never touches your TIDAL account. " +
                 "Without it you can still import by pasting the songs or picking a CSV file.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -747,6 +753,91 @@ private fun TidalSettings(vm: AppViewModel) {
                 enabled = clientId.isNotBlank() && secret.isNotBlank(),
             ) { Text("Save") }
             if (current != null) OutlinedButton(onClick = { vm.saveTidal(null) }) { Text("Remove") }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/**
+ * Your Tidarr, so songs and albums found on TIDAL in Search can be downloaded into your library.
+ * The app only adds downloads to its queue and reads the queue.
+ */
+@Composable
+private fun TidarrSettings(vm: AppViewModel) {
+    val current by vm.tidarrLogin.collectAsState()
+    val tidal by vm.tidalLogin.collectAsState()
+    val scope = rememberCoroutineScope()
+    var address by remember(current) { mutableStateOf(current?.baseUrl ?: "") }
+    var key by remember(current) { mutableStateOf(current?.apiKey ?: "") }
+    var showKey by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+
+    fun login(): app.navimuse.net.TidarrLogin? =
+        ServerUrl.normalize(address)?.let { app.navimuse.net.TidarrLogin(it, key.trim()) }
+
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Download from TIDAL right from Search: songs and albums go to Tidarr's queue, and Tidarr saves them into your music " +
+                "folder, where Navidrome finds them. Copy the API key from Tidarr's settings. The app only adds downloads and reads " +
+                "the queue; it never removes anything or changes Tidarr's settings." +
+                if (tidal == null) " Searching TIDAL also needs your TIDAL app (above)." else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it; status = null },
+            label = { Text("Tidarr address") },
+            placeholder = { Text("http://192.168.0.26:8484") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it; status = null },
+            label = { Text("API key") },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (showKey) "Hide" else "Show")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        status?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (statusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                onClick = {
+                    val l = login() ?: run {
+                        status = "That address doesn't look right."
+                        statusIsError = true
+                        return@OutlinedButton
+                    }
+                    busy = true
+                    status = null
+                    scope.launch {
+                        val problem = vm.testTidarr(l)
+                        busy = false
+                        statusIsError = problem != null
+                        status = problem ?: "Connected to Tidarr."
+                    }
+                },
+                enabled = !busy && address.isNotBlank() && key.isNotBlank(),
+            ) { Text(if (busy) "Testing…" else "Test") }
+            Button(
+                onClick = { login()?.let(vm::saveTidarr) ?: run { status = "That address doesn't look right."; statusIsError = true } },
+                enabled = address.isNotBlank() && key.isNotBlank(),
+            ) { Text("Save") }
+            if (current != null) OutlinedButton(onClick = { vm.saveTidarr(null) }) { Text("Remove") }
         }
         Spacer(Modifier.height(8.dp))
     }
