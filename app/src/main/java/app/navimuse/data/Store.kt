@@ -142,7 +142,8 @@ class Store(context: Context) {
         if (login == null || login.baseUrl.isBlank()) {
             e.remove("tidarrUrl").remove("tidarrKey")
         } else {
-            e.putString("tidarrUrl", login.baseUrl.trim()).putString("tidarrKey", SecretBox.encrypt(login.apiKey.trim()))
+            e.putString("tidarrUrl", login.baseUrl.trim())
+                .putString("tidarrKey", login.apiKey.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.encrypt(it) })
         }
         e.apply()
     }

@@ -10,7 +10,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 
-/** Your Tidarr (github.com/cstaelen/tidarr): its address and API key (Tidarr's settings dialog). */
+/**
+ * Your Tidarr (github.com/cstaelen/tidarr): its address, and [apiKey]: Tidarr's API key
+ * (Settings → Authentication), its password (ADMIN_PASSWORD), or empty when it has no password.
+ */
 data class TidarrLogin(val baseUrl: String, val apiKey: String)
 
 /** Something to download from TIDAL: a song or an album. */
@@ -34,38 +37,70 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
     private fun url(path: String) = (login.baseUrl.trimEnd('/') + path).toHttpUrlOrNull()
         ?: throw IOException("That Tidarr address doesn't look right.")
 
-    private suspend fun send(request: Request.Builder): String = withContext(Dispatchers.IO) {
-        val r = try {
-            http.newCall(request.header("X-Api-Key", login.apiKey.trim()).build()).execute()
-        } catch (e: IOException) {
-            throw IOException("Can't reach Tidarr at ${login.baseUrl}. Is it running, and is the address right?", e)
-        }
-        r.use {
-            when {
-                it.code == 401 || it.code == 403 -> throw IOException("Tidarr didn't accept the API key. Copy it again from Tidarr's settings.")
-                it.code !in 200..299 -> throw IOException("Tidarr answered HTTP ${it.code}.")
-            }
-            it.body?.string().orEmpty()
-        }
+    private class Answer(val code: Int, val body: String) {
+        val denied get() = code == 401 || code == 403
     }
 
-    /** Checks the address and key (reads Tidarr's settings, changes nothing). */
+    private fun execute(request: Request.Builder): Answer = try {
+        http.newCall(request.build()).execute().use { Answer(it.code, it.body?.string().orEmpty()) }
+    } catch (e: IOException) {
+        throw IOException("Can't reach Tidarr at ${login.baseUrl}. Is it running, and is the address right?", e)
+    }
+
+    private fun Answer.text(): String {
+        if (code !in 200..299) throw IOException("Tidarr answered HTTP $code.")
+        return body
+    }
+
+    /**
+     * Sends [request], signed in the way this Tidarr takes: with nothing (no password set), the
+     * API key, or a sign-in token from its password (kept until Tidarr stops taking it).
+     */
+    private suspend fun send(request: () -> Request.Builder): String = withContext(Dispatchers.IO) {
+        val secret = login.apiKey.trim()
+        tokens[login]?.let { token ->
+            val r = execute(request().header("Authorization", "Bearer $token"))
+            if (!r.denied) return@withContext r.text()
+            tokens.remove(login)
+        }
+        val r = execute(if (secret.isEmpty()) request() else request().header("X-Api-Key", secret))
+        if (!r.denied) return@withContext r.text()
+        if (secret.isEmpty()) throw IOException("Tidarr has a password. Enter it, or Tidarr's API key, in Settings → Tidarr.")
+        // Not an API key: maybe it's the password.
+        val token = signIn(secret) ?: throw IOException("Tidarr didn't accept that password or API key.")
+        tokens[login] = token
+        val again = execute(request().header("Authorization", "Bearer $token"))
+        if (again.denied) throw IOException("Tidarr didn't accept that password or API key.")
+        again.text()
+    }
+
+    /** Signs in with Tidarr's password; its token, or null if Tidarr says no. */
+    private fun signIn(password: String): String? {
+        val body = JSONObject().put("password", password).toString().toRequestBody(JSON)
+        val r = execute(Request.Builder().url(url("/api/auth")).post(body))
+        if (r.code !in 200..299) return null
+        return TidarrApi.token(r.body)
+    }
+
+    /** Checks the address and sign-in (reads Tidarr's settings, changes nothing). */
     suspend fun check() {
-        send(Request.Builder().url(url("/api/settings")).get())
+        send { Request.Builder().url(url("/api/settings")).get() }
     }
 
     /** Adds [item] to Tidarr's download queue. */
     suspend fun add(item: TidarrItem) {
-        val body = TidarrApi.saveBody(item).toString().toRequestBody(JSON)
-        send(Request.Builder().url(url("/api/save")).post(body))
+        send { Request.Builder().url(url("/api/save")).post(TidarrApi.saveBody(item).toString().toRequestBody(JSON)) }
     }
 
     /** What's in Tidarr's queue, by TIDAL id. */
     suspend fun queue(): Map<String, TidarrStatus> =
-        TidarrApi.queue(send(Request.Builder().url(url("/api/queue/list")).get()))
+        TidarrApi.queue(send { Request.Builder().url(url("/api/queue/list")).get() })
 
     companion object {
         private val JSON = "application/json".toMediaType()
+
+        /** Sign-in tokens from a Tidarr's password, by login. */
+        private val tokens = java.util.concurrent.ConcurrentHashMap<TidarrLogin, String>()
     }
 }
 
@@ -99,6 +134,10 @@ object TidarrApi {
         }
         return out
     }
+
+    /** The token in Tidarr's sign-in answer ({"status": "ok", "token": "…"}), if there is one. */
+    fun token(json: String): String? =
+        runCatching { JSONObject(json).optString("token") }.getOrNull()?.takeIf { it.isNotBlank() && it != "null" }
 
     fun status(s: String): TidarrStatus = when (s) {
         "finished" -> TidarrStatus.FINISHED

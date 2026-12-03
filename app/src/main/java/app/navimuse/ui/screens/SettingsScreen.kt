@@ -780,8 +780,9 @@ private fun TidarrSettings(vm: AppViewModel) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             "Download from TIDAL right from Search: songs and albums go to Tidarr's queue, and Tidarr saves them into your music " +
-                "folder, where Navidrome finds them. Copy the API key from Tidarr's settings. The app only adds downloads and reads " +
-                "the queue; it never removes anything or changes Tidarr's settings." +
+                "folder, where Navidrome finds them. If Tidarr asks for a password, enter that password here, or its API key " +
+                "(Tidarr's Settings → Authentication). If it doesn't, leave it empty. The app only adds downloads and reads the queue; " +
+                "it never removes anything or changes Tidarr's settings." +
                 if (tidal == null) " Searching TIDAL also needs your TIDAL app (above)." else "",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -797,7 +798,7 @@ private fun TidarrSettings(vm: AppViewModel) {
         OutlinedTextField(
             value = key,
             onValueChange = { key = it; status = null },
-            label = { Text("API key") },
+            label = { Text("Password or API key (if Tidarr has one)") },
             singleLine = true,
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
@@ -831,11 +832,11 @@ private fun TidarrSettings(vm: AppViewModel) {
                         status = problem ?: "Connected to Tidarr."
                     }
                 },
-                enabled = !busy && address.isNotBlank() && key.isNotBlank(),
+                enabled = !busy && address.isNotBlank(),
             ) { Text(if (busy) "Testing…" else "Test") }
             Button(
                 onClick = { login()?.let(vm::saveTidarr) ?: run { status = "That address doesn't look right."; statusIsError = true } },
-                enabled = address.isNotBlank() && key.isNotBlank(),
+                enabled = address.isNotBlank(),
             ) { Text("Save") }
             if (current != null) OutlinedButton(onClick = { vm.saveTidarr(null) }) { Text("Remove") }
         }
