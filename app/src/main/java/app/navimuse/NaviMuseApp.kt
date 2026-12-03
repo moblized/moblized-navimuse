@@ -136,6 +136,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         app.navimuse.data.DeletedPlaylists.init(this)
         // Songs deleted away from home: keep checking (on Wi-Fi) until they're in the Trash.
         app.navimuse.data.TrashQueue.init(this)
+        app.navimuse.data.ImportFillIns.init(this)
         app.navimuse.mixes.DailyMixes.init(this)
         // Songs marked because they wouldn't play (NaviMuse no longer looks for those): only the
         // ones you deleted stay hidden.

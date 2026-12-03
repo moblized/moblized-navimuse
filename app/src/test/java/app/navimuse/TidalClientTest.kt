@@ -95,4 +95,44 @@ class TidalClientTest {
         assertNull(TidalClient.retryAfterSeconds("Wed, 21 Oct 2026 07:28:00 GMT"))
         assertNull(TidalClient.retryAfterSeconds(null))
     }
+
+    @Test
+    fun searchAsksTidalTheWayItWants() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":{"id":"whiskey rain","type":"searchResults","relationships":{
+                      "tracks":{"data":[{"id":"1","type":"tracks"}]},"albums":{"data":[{"id":"9","type":"albums"}]}}},
+                    "included":[{"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain","duration":"PT3M6S"}},
+                                {"id":"9","type":"albums","attributes":{"title":"Whiskey Rain","releaseDate":"2023-01-01"}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain","duration":"PT3M6S"},
+                     "relationships":{"artists":{"data":[{"id":"7","type":"artists"}]}}}],
+                    "included":[{"id":"7","type":"artists","attributes":{"name":"Lauren Watkins"}}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"data":[]}"""))
+        val found = client().search("whiskey rain", country = "US")
+        assertEquals(listOf("Lauren Watkins"), found.tracks.single().artists)
+        assertEquals("Whiskey Rain", found.albums.single().title)
+
+        server.takeRequest() // sign-in
+        val search = server.takeRequest().requestUrl!!
+        assertEquals(listOf("v2", "searchResults", "whiskey rain"), search.pathSegments)
+        assertEquals("US", search.queryParameter("countryCode"))
+        assertEquals(listOf("tracks", "albums"), search.queryParameterValues("include"))
+        // TIDAL turns down anything but INCLUDE or EXCLUDE here; the default is what's wanted.
+        assertNull(search.queryParameter("explicitFilter"))
+    }
+
+    @Test
+    fun aRefusedSearchSaysWhy() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"errors":[{"detail":"Bad countryCode"}]}"""))
+        val e = runCatching { client().search("x y z") }.exceptionOrNull()
+        assertEquals("TIDAL's search answered HTTP 400: Bad countryCode", e?.message)
+    }
 }
