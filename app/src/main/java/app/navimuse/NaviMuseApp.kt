@@ -95,6 +95,16 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         _share.value = store.share()
     }
 
+    private val _tidarr by lazy { MutableStateFlow(store.tidarr()) }
+
+    /** Your Tidarr, if set up (Settings → TIDAL). */
+    val tidarrLogin: StateFlow<app.navimuse.net.TidarrLogin?> by lazy { _tidarr.asStateFlow() }
+
+    fun saveTidarr(login: app.navimuse.net.TidarrLogin?) {
+        store.saveTidarr(login)
+        _tidarr.value = store.tidarr()
+    }
+
     fun saveTidal(login: app.navimuse.net.TidalLogin?) {
         store.saveTidal(login)
         _tidal.value = store.tidal()

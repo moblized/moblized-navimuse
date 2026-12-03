@@ -1,0 +1,189 @@
+package app.navimuse.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.navimuse.net.Album
+import app.navimuse.net.Song
+import app.navimuse.net.TidalAlbum
+import app.navimuse.net.TidalMatch
+import app.navimuse.net.TidalSearch
+import app.navimuse.net.TidalTrack
+import app.navimuse.net.TidarrItem
+import app.navimuse.net.TidarrStatus
+import app.navimuse.ui.components.QualityBadge
+import app.navimuse.ui.components.SectionHeader
+import app.navimuse.ui.icons.Icon
+import app.navimuse.ui.theme.ArtShape
+import coil3.compose.AsyncImage
+
+/** Where a TIDAL search is: not asked (no TIDAL app), on its way, failed, or found. */
+sealed interface TidalLookup {
+    data object Off : TidalLookup
+    data object Searching : TidalLookup
+    data class Failed(val message: String) : TidalLookup
+    data class Found(val result: TidalSearch) : TidalLookup
+}
+
+/**
+ * Search's "On TIDAL" part: songs and albums from TIDAL, each with a button that sends it to
+ * Tidarr (and then shows how far it is). Things already in your library say so instead.
+ */
+fun LazyListScope.tidalResults(
+    lookup: TidalLookup,
+    librarySongs: List<Song>,
+    libraryAlbums: List<Album>,
+    downloads: Map<String, TidarrStatus>,
+    tidarrReady: Boolean,
+    onDownload: (TidarrItem) -> Unit,
+) {
+    if (lookup == TidalLookup.Off) return
+    item(key = "tidal-header") { SectionHeader("On TIDAL") }
+    if (!tidarrReady) {
+        item(key = "tidal-setup") { TidalNote("To download from here, add your Tidarr in Settings → Tidarr.") }
+    }
+    when (lookup) {
+        TidalLookup.Off -> Unit
+        TidalLookup.Searching -> item(key = "tidal-wait") { TidalNote("Searching TIDAL…") }
+        is TidalLookup.Failed -> item(key = "tidal-failed") { TidalNote(lookup.message) }
+        is TidalLookup.Found -> {
+            val r = lookup.result
+            if (r.isEmpty) item(key = "tidal-none") { TidalNote("Nothing on TIDAL either.") }
+            items(r.tracks, key = { "tidal-t-${it.id}" }) { t ->
+                TidalRow(
+                    title = t.title + (t.version?.let { " ($it)" } ?: ""),
+                    detail = listOfNotNull(t.artists.joinToString(", ").ifBlank { null }, t.album).joinToString(" · "),
+                    tags = t.tags,
+                    cover = null,
+                    placeholder = Icons.Filled.MusicNote,
+                    inLibrary = TidalMatch.inLibrary(t, librarySongs),
+                    status = downloads[t.id],
+                ) { onDownload(item(t)) }
+            }
+            items(r.albums, key = { "tidal-a-${it.id}" }) { a ->
+                TidalRow(
+                    title = a.title,
+                    detail = listOfNotNull(
+                        a.artists.joinToString(", ").ifBlank { null },
+                        a.year.takeIf { it > 0 }?.toString(),
+                        a.trackCount.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
+                    ).joinToString(" · "),
+                    tags = a.tags,
+                    cover = a.cover,
+                    placeholder = Icons.Filled.Album,
+                    inLibrary = TidalMatch.inLibrary(a, libraryAlbums),
+                    status = downloads[a.id],
+                ) { onDownload(item(a)) }
+            }
+        }
+    }
+}
+
+private fun item(t: TidalTrack) =
+    TidarrItem(t.id, TidarrItem.Kind.TRACK, t.title, t.artists.joinToString(", "))
+
+private fun item(a: TidalAlbum) =
+    TidarrItem(a.id, TidarrItem.Kind.ALBUM, a.title, a.artists.joinToString(", "))
+
+@Composable
+private fun TidalRow(
+    title: String,
+    detail: String,
+    tags: List<String>,
+    cover: String?,
+    placeholder: ImageVector,
+    inLibrary: Boolean,
+    status: TidarrStatus?,
+    onDownload: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(48.dp).clip(ArtShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(placeholder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (cover != null) AsyncImage(cover, null, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                qualityOf(tags)?.let { (label, strong) -> QualityBadge(label, strong = strong) }
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        DownloadState(inLibrary, status, onDownload)
+    }
+}
+
+/** The best quality TIDAL has it in, as a badge: Atmos, Hi-Res or nothing (CD quality). */
+private fun qualityOf(tags: List<String>): Pair<String, Boolean>? = when {
+    "DOLBY_ATMOS" in tags -> "Atmos" to true
+    "HIRES_LOSSLESS" in tags -> "Hi-Res" to false
+    else -> null
+}
+
+@Composable
+private fun DownloadState(inLibrary: Boolean, status: TidarrStatus?, onDownload: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.width(72.dp), contentAlignment = Alignment.Center) {
+        when (status) {
+            null -> if (inLibrary) {
+                Text("In library", style = MaterialTheme.typography.labelMedium, color = muted)
+            } else {
+                IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Download with Tidarr") }
+            }
+            TidarrStatus.QUEUED -> Icon(Icons.Filled.Schedule, "Waiting in Tidarr", tint = muted)
+            TidarrStatus.DOWNLOADING, TidarrStatus.PROCESSING -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            TidarrStatus.FINISHED -> Icon(Icons.Filled.CheckCircle, "Downloaded", tint = MaterialTheme.colorScheme.primary)
+            // Tidarr keeps failed downloads in its queue, with the reason and a retry button.
+            TidarrStatus.FAILED -> Icon(Icons.Filled.ErrorOutline, "Download failed. Open Tidarr to see why", tint = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun TidalNote(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}

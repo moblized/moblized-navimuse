@@ -130,6 +130,23 @@ class Store(context: Context) {
         e.apply()
     }
 
+    /** Your Tidarr, for downloading from TIDAL in Search. */
+    fun tidarr(): app.navimuse.net.TidarrLogin? {
+        val url = prefs.getString("tidarrUrl", null)?.takeIf { it.isNotBlank() } ?: return null
+        val key = prefs.getString("tidarrKey", null)?.let { SecretBox.decrypt(it) }.orEmpty()
+        return app.navimuse.net.TidarrLogin(url, key)
+    }
+
+    fun saveTidarr(login: app.navimuse.net.TidarrLogin?) {
+        val e = prefs.edit()
+        if (login == null || login.baseUrl.isBlank()) {
+            e.remove("tidarrUrl").remove("tidarrKey")
+        } else {
+            e.putString("tidarrUrl", login.baseUrl.trim()).putString("tidarrKey", SecretBox.encrypt(login.apiKey.trim()))
+        }
+        e.apply()
+    }
+
     /** Your music folder on the NAS over SMB, where deleted songs are moved to a Trash folder. */
     fun share(): app.navimuse.net.ShareLogin? {
         val server = prefs.getString("smbServer", null)?.takeIf { it.isNotBlank() } ?: return null

@@ -36,6 +36,12 @@ import app.navimuse.trash.TrashMover
 import app.navimuse.trash.TrashQueueWorker
 import app.navimuse.net.TidalLinks
 import app.navimuse.net.TidalLogin
+import app.navimuse.net.TidalSearch
+import app.navimuse.net.TidarrClient
+import app.navimuse.net.TidarrItem
+import app.navimuse.net.TidarrLogin
+import app.navimuse.net.TidarrStatus
+import app.navimuse.ui.components.LoadCache
 import app.navimuse.data.Settings
 import app.navimuse.downloads.Downloads
 import app.navimuse.net.Album
@@ -784,6 +790,108 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         say(if (login == null) "TIDAL removed" else "TIDAL saved")
     }
 
+    // --- TIDAL in Search, downloaded through Tidarr ----------------------------------------
+
+    val tidarrLogin: StateFlow<TidarrLogin?> get() = app.tidarrLogin
+
+    fun saveTidarr(login: TidarrLogin?) {
+        app.saveTidarr(login)
+        say(if (login == null) "Tidarr removed" else "Tidarr saved")
+    }
+
+    /** Checks Tidarr's address and key: null when they work, else what's wrong. */
+    suspend fun testTidarr(login: TidarrLogin): String? = try {
+        TidarrClient(app.http, login).check()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        friendly(e)
+    }
+
+    /** One TIDAL client for searches, so its sign-in and its spacing between requests carry over. */
+    private var tidalSearcher: Pair<TidalLogin, TidalClient>? = null
+
+    /** TIDAL's songs and albums for [query]; null when no TIDAL app is set up. */
+    suspend fun searchTidal(query: String): TidalSearch? {
+        val login = app.tidalLogin.value ?: return null
+        val client = tidalSearcher?.takeIf { it.first == login }?.second
+            // A search shouldn't sit waiting out TIDAL's limits: one wait, then say so.
+            ?: TidalClient(app.http, login, maxRetries = 1).also { tidalSearcher = login to it }
+        return client.search(query)
+    }
+
+    private val _tidarrDownloads = MutableStateFlow<Map<String, TidarrStatus>>(emptyMap())
+
+    /** Downloads sent to Tidarr from the app, by TIDAL id, and where they are. */
+    val tidarrDownloads: StateFlow<Map<String, TidarrStatus>> = _tidarrDownloads.asStateFlow()
+
+    private val tidarrTitles = HashMap<String, String>()
+    private var tidarrWatch: Job? = null
+
+    /** Sends a song or album to Tidarr's download queue, then follows it there. */
+    fun downloadWithTidarr(item: TidarrItem) {
+        val login = app.tidarrLogin.value
+        if (login == null) {
+            say("Add your Tidarr in Settings → Tidarr first.")
+            return
+        }
+        tidarrTitles[item.id] = item.title
+        _tidarrDownloads.value = _tidarrDownloads.value + (item.id to TidarrStatus.QUEUED)
+        viewModelScope.launch {
+            try {
+                TidarrClient(app.http, login).add(item)
+                say("Sent to Tidarr: ${item.title}")
+                watchTidarr()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _tidarrDownloads.value = _tidarrDownloads.value - item.id
+                say(friendly(e))
+            }
+        }
+    }
+
+    /**
+     * Follows Tidarr's queue while something sent from here isn't done. When downloads finish,
+     * asks Navidrome for a quick scan so they show up (Tidarr can do that too).
+     */
+    private fun watchTidarr() {
+        if (tidarrWatch?.isActive == true) return
+        tidarrWatch = viewModelScope.launch {
+            while (true) {
+                delay(TIDARR_POLL_MS)
+                val login = app.tidarrLogin.value ?: break
+                val queue = try {
+                    TidarrClient(app.http, login).queue()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    continue
+                }
+                val before = _tidarrDownloads.value
+                // Gone from the queue (cleared in Tidarr): left as it was.
+                val now = before.mapValues { (id, status) -> queue[id] ?: status }
+                _tidarrDownloads.value = now
+                val done = now.filter { (id, status) -> status == TidarrStatus.FINISHED && before[id] != TidarrStatus.FINISHED }.keys
+                if (done.isNotEmpty()) {
+                    runCatching { api().startQuickScan() }
+                    LoadCache.clear()
+                    val names = done.mapNotNull { tidarrTitles[it] }
+                    say(
+                        if (names.size == 1) "Downloaded: ${names.first()}. It shows up once Navidrome's scan finishes."
+                        else "Downloaded ${done.size} from TIDAL. They show up once Navidrome's scan finishes.",
+                    )
+                }
+                failedNow(before, now).forEach { id -> say("Tidarr couldn't download ${tidarrTitles[id] ?: "it"}. Open Tidarr to see why.") }
+                if (now.values.none { it in TIDARR_ACTIVE }) break
+            }
+        }
+    }
+
+    private fun failedNow(before: Map<String, TidarrStatus>, now: Map<String, TidarrStatus>): List<String> =
+        now.filter { (id, status) -> status == TidarrStatus.FAILED && before[id] != TidarrStatus.FAILED }.keys.toList()
+
     /** Where an import's songs come from: a TIDAL playlist link, or a list (pasted or a file). */
     sealed interface ImportSource {
         data class Tidal(val link: String) : ImportSource
@@ -1218,6 +1326,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         /** Covers fetched ahead for one list, at most. */
         private const val PREFETCH_COVERS = 200
+
+        /** How often Tidarr's queue is read while a download from here isn't done. */
+        private const val TIDARR_POLL_MS = 5_000L
+        private val TIDARR_ACTIVE = setOf(TidarrStatus.QUEUED, TidarrStatus.DOWNLOADING, TidarrStatus.PROCESSING)
 
         /** Making today's Daily Mixes waits this long after opening, so the screen loads first. */
         private const val DAILY_MIX_WAIT_MS = 4_000L
