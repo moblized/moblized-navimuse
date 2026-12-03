@@ -27,13 +27,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 
 /** A request the safety guard refused, kept to show on the Safety screen. */
 data class BlockedEvent(val atMillis: Long, val request: String, val reason: String)
 
 /** App-wide pieces shared by the screens and the background player. */
-class NaviMuseApp : Application() {
+class NaviMuseApp : Application(), SingletonImageLoader.Factory {
     lateinit var store: Store
         private set
 
@@ -41,8 +50,29 @@ class NaviMuseApp : Application() {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // A screen of covers loads together, not five at a time (OkHttp's usual limit per
+            // server), and the connections stay open for the next screen instead of being
+            // set up again (slow over a VPN on mobile data).
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .build()
     }
+
+    /**
+     * Album art: over the app's own connections to the server (already open and warm), kept on
+     * the phone (up to 512 MB) so a cover seen once shows at once after that, offline too.
+     */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(512L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
 
     private val _settings = MutableStateFlow(Settings())
     val settings: StateFlow<Settings> = _settings.asStateFlow()

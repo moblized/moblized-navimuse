@@ -10,14 +10,21 @@ import app.navimuse.net.SubsonicClient
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,6 +54,13 @@ object DailyMixes {
     private var file: File? = null
     private val lock = Mutex()
 
+    /** Reads and writes the file, one at a time, off the main thread. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /** Server requests at once while making the day's mixes, so the rest of the app isn't kept waiting. */
+    private const val AT_ONCE = 2
+
     private val _day = MutableStateFlow<Day?>(null)
 
     /** The latest mixes made (today's, or older ones until today's are made). */
@@ -56,7 +70,11 @@ object DailyMixes {
         if (file != null) return
         val f = File(context.applicationContext.filesDir, "daily-mixes.json")
         file = f
-        _day.value = runCatching { fromJson(f.readText()) }.getOrNull()
+        io.launch {
+            val read = runCatching { if (f.exists()) fromJson(f.readText()) else null }.getOrNull()
+            // Unless mixes were made meanwhile.
+            if (read != null) _day.compareAndSet(null, read)
+        }
     }
 
     fun dateOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -87,7 +105,8 @@ object DailyMixes {
     /** Forgets every mix (signing out, or another server). */
     fun clear() {
         _day.value = null
-        runCatching { file?.delete() }
+        val f = file ?: return
+        io.launch { runCatching { f.delete() } }
     }
 
     /**
@@ -100,8 +119,9 @@ object DailyMixes {
         val random = if (frequent.distinctBy(::artistOf).size < COUNT) api.albumList(AlbumListType.RANDOM, 30) else emptyList()
         val albums = pickAlbums(frequent, random)
         if (albums.isEmpty()) return _day.value
+        val turns = Semaphore(AT_ONCE)
         val made = coroutineScope {
-            albums.map { a -> async { runCatching { make(api, a, size) }.getOrNull() } }.awaitAll()
+            albums.map { a -> async { turns.withPermit { runCatching { make(api, a, size) }.getOrNull() } } }.awaitAll()
         }.filterNotNull()
         if (made.isEmpty()) throw IllegalStateException("Couldn't make today's Daily Mixes.")
         val before = _day.value
@@ -150,7 +170,8 @@ object DailyMixes {
 
     private fun save(d: Day) {
         _day.value = d
-        runCatching { file?.writeText(toJson(d)) }
+        val f = file ?: return
+        io.launch { runCatching { f.writeText(toJson(d)) } }
     }
 
     fun toJson(d: Day): String {

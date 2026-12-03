@@ -353,7 +353,7 @@ private fun MixesForYou(vm: AppViewModel) {
                 MixCard(m.album, number = i + 1) { ui.navigate(Route.MixPage(MixSeed.FromAlbum(m.album))) }
             }
         }
-        failed != null -> ErrorBox(failed, retry = { vm.refreshDailyMixes() })
+        failed != null -> ErrorBox(failed, retry = { vm.refreshDailyMixes(retry = true) })
         day != null -> EmptyBox("Play some music and Daily Mixes will show up here.")
         else -> ShelfPlaceholder(LocalLook.current.cardWidth + 16)
     }

@@ -114,8 +114,10 @@ class SubsonicClient(
 
     fun coverUrl(coverArtId: String?, size: Int = 600): String? {
         if (coverArtId.isNullOrBlank()) return null
-        return buildUrl("getCoverArt", listOf("id" to coverArtId, "size" to size.toString()), login.mediaSalt).toString()
+        val px = coverSize(size)
+        return buildUrl("getCoverArt", listOf("id" to coverArtId, "size" to px.toString()), login.mediaSalt).toString()
     }
+
 
     // --- reading -------------------------------------------------------------------------------
 
@@ -283,6 +285,15 @@ class SubsonicClient(
     enum class StarKind(val param: String) { SONG("id"), ALBUM("albumId"), ARTIST("artistId") }
 
     companion object {
+        /** The few sizes covers are asked for (pixels). */
+        val COVER_SIZES = intArrayOf(300, 600, 900)
+
+        /**
+         * [px] rounded up to one of [COVER_SIZES], so a cover shown at slightly different sizes on
+         * different screens is one picture: resized once by the server and downloaded once.
+         */
+        fun coverSize(px: Int): Int = COVER_SIZES.firstOrNull { it >= px } ?: COVER_SIZES.last()
+
         const val API_VERSION = "1.16.1"
         const val CLIENT_NAME = "NaviMuse"
         private const val BATCH = 100

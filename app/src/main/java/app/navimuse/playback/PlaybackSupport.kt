@@ -50,7 +50,10 @@ object AudioCache {
         cache ?: run {
             evictor.maxBytes = limitBytes(Store(context).settings().cacheLimitMb)
             SimpleCache(File(context.applicationContext.cacheDir, "audio"), evictor, Media3Db.get(context))
-        }.also { cache = it }
+        }.also {
+            cache = it
+            scan(it)
+        }
     }
 
     fun limitBytes(mb: Int): Long = mb.coerceAtLeast(100).toLong() * 1024 * 1024
@@ -73,14 +76,31 @@ object AudioCache {
     }
 
     /**
+     * Keys ("id@kbps", as streamKey makes them) of songs cached whole. Kept up to date by the
+     * evictor as parts are added and removed, so it's read without waiting for the cache (which
+     * is busy while songs are being cached).
+     */
+    private val whole: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
      * The bitrate (0 = the original file) of a whole copy of [songId] in the cache, trying [wanted]
-     * first, or null if there's none. Only looks once the cache is open (never waits for it).
+     * first, or null if there's none. Never waits: safe on the main thread.
      */
     fun wholeCopyKbps(songId: String, wanted: Int): Int? {
-        val c = cache ?: return null
-        // Same keys as streamKey: "id@kbps".
-        return (listOf(wanted) + app.navimuse.data.Quality.entries.map { it.kbps }).distinct()
-            .firstOrNull { kbps -> isWhole(c, "$songId@$kbps") }
+        if ("$songId@$wanted" in whole) return wanted
+        return app.navimuse.data.Quality.entries.map { it.kbps }.firstOrNull { kbps -> "$songId@$kbps" in whole }
+    }
+
+    /** Re-checks [key] after a part of it was added or removed. Called with the cache locked. */
+    internal fun recheck(c: Cache, key: String) {
+        if (isWhole(c, key)) whole.add(key) else whole.remove(key)
+    }
+
+    /** Looks through the whole cache once it's open (in the background). */
+    private fun scan(c: Cache) {
+        Thread {
+            runCatching { c.keys.toList().forEach { key -> if (isWhole(c, key)) whole.add(key) } }
+        }.start()
     }
 
     private fun isWhole(c: Cache, key: String): Boolean = runCatching {
@@ -116,19 +136,31 @@ class AdjustableLruEvictor(@Volatile var maxBytes: Long) : CacheEvictor {
     }
 
     override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        leastRecentlyUsed.add(span)
-        currentSize += span.length
+        add(span)
         evict(cache, 0)
+        AudioCache.recheck(cache, span.key)
     }
 
     override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
-        leastRecentlyUsed.remove(span)
-        currentSize -= span.length
+        remove(span)
+        AudioCache.recheck(cache, span.key)
     }
 
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        onSpanRemoved(cache, oldSpan)
-        onSpanAdded(cache, newSpan)
+        // Played again: same bytes, newer time.
+        remove(oldSpan)
+        add(newSpan)
+        evict(cache, 0)
+    }
+
+    private fun add(span: CacheSpan) {
+        leastRecentlyUsed.add(span)
+        currentSize += span.length
+    }
+
+    private fun remove(span: CacheSpan) {
+        leastRecentlyUsed.remove(span)
+        currentSize -= span.length
     }
 
     /** Removes the oldest spans until [required] more bytes fit. Call with the cache locked. */

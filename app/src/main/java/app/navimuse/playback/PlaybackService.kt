@@ -197,6 +197,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = memory.save(player)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
                 if (!isPlaying) memory.save(player)
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -424,6 +425,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        playing = false
         closeEffects()
         memory.save(player)
         scrobbler?.stop()
@@ -792,6 +794,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        /** Whether music is playing now (background caching waits so it doesn't compete). */
+        @Volatile
+        var playing: Boolean = false
+            private set
+
         /** Sent by the app when a song is (un)favourited there. Args: "id", "starred". */
         const val ACTION_SET_STARRED = "app.navimuse.SET_STARRED"
         /** Favourites the song playing, or takes it out (the heart in the notification and on the watch). */

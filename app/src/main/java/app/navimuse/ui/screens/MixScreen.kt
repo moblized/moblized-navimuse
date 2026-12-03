@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,6 +67,8 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar(seed.kind, solid = true, onBack = onBack)
         LoadBox(loaded) { mix ->
+            // The covers further down, before you get there.
+            LaunchedEffect(mix) { vm.prefetchCovers(mix.songs) }
             val cover = (seed as? MixSeed.FromAlbum)?.album?.coverArt ?: mix.first.coverArt
             val wash = stageColor(rememberArtColor(cover, mix.name), MaterialTheme.colorScheme.background.luminance() < 0.5f)
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {

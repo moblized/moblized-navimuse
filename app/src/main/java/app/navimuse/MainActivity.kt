@@ -31,10 +31,6 @@ import app.navimuse.ui.icons.LocalIconPack
 import app.navimuse.ui.theme.AppTheme
 import app.navimuse.ui.theme.CustomThemes
 import app.navimuse.update.Updater
-import coil3.ImageLoader
-import coil3.SingletonImageLoader
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import coil3.request.crossfade
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -45,15 +41,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-
-        SingletonImageLoader.setSafe { context ->
-            ImageLoader.Builder(context)
-                // Album art comes over the app's own connection to the server: already open and
-                // warm, so covers don't wait for a second connection of their own.
-                .components { add(OkHttpNetworkFetcherFactory(callFactory = { (context.applicationContext as NaviMuseApp).http })) }
-                .crossfade(true)
-                .build()
-        }
 
         // Only on a fresh start: after a rotation the same intent comes back and was already handled.
         if (savedInstanceState == null) handleIntent(intent)

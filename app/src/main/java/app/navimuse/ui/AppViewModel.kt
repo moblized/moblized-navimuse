@@ -17,6 +17,7 @@ import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
 import app.navimuse.mixes.DailyMixCache
+import app.navimuse.net.CoverPrefetch
 import app.navimuse.mixes.DailyMixes
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
@@ -65,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -372,6 +374,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Fetches the covers of a list's songs in the background (rows show 300 px covers), so they're
+     * there when you scroll down, and the next time.
+     */
+    fun prefetchCovers(songs: List<Song>) {
+        val api = app.api() ?: return
+        val urls = songs.asSequence().mapNotNull { api.coverUrl(it.coverArt, 300) }.distinct().take(PREFETCH_COVERS).toList()
+        if (urls.isEmpty()) return
+        viewModelScope.launch { CoverPrefetch.fetch(app, urls) }
+    }
+
     // --- Daily Mixes -----------------------------------------------------------------------
 
     /** The latest Daily Mixes made (today's, or older ones until today's are made). */
@@ -384,23 +397,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var makingDailyMixes = false
 
-    /** Makes today's Daily Mixes if they aren't made yet, then caches them (if that's on). */
-    fun refreshDailyMixes() {
+    /** When making today's mixes last failed; it isn't tried again for a while (unless you tap Retry). */
+    private var dailyMixFailedAt = 0L
+
+    /**
+     * Makes today's Daily Mixes if they aren't made yet, then caches them (if that's on). When
+     * there are mixes to show already, it waits a few seconds so the screen you opened loads first.
+     */
+    fun refreshDailyMixes(retry: Boolean = false) {
         val api = app.api() ?: return
         if (makingDailyMixes) return
         if (DailyMixes.madeToday()) {
             DailyMixes.day.value?.let { DailyMixCache.start(app, it) }
             return
         }
+        if (!retry && System.currentTimeMillis() - dailyMixFailedAt < DAILY_MIX_RETRY_MS) return
         makingDailyMixes = true
         _dailyMixError.value = null
         viewModelScope.launch {
             try {
+                if (!retry && DailyMixes.day.value != null) delay(DAILY_MIX_WAIT_MS)
                 DailyMixes.refresh(api, mixSize())?.let { DailyMixCache.start(app, it) }
+                dailyMixFailedAt = 0L
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _dailyMixError.value = friendly(e)
+                dailyMixFailedAt = System.currentTimeMillis()
+                // Yesterday's mixes stay on Home; only say so when there's nothing to show.
+                if (DailyMixes.day.value?.home.isNullOrEmpty()) _dailyMixError.value = friendly(e)
             } finally {
                 makingDailyMixes = false
             }
@@ -1191,10 +1215,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private const val STARRED_SHARE_MS = 10_000L
         /** How often coming back to the app looks for favourites to download. */
         private const val DOWNLOAD_SYNC_MS = 10 * 60_000L
+
+        /** Covers fetched ahead for one list, at most. */
+        private const val PREFETCH_COVERS = 200
+
+        /** Making today's Daily Mixes waits this long after opening, so the screen loads first. */
+        private const val DAILY_MIX_WAIT_MS = 4_000L
+
+        /** After making them failed, how long before trying again by itself. */
+        private const val DAILY_MIX_RETRY_MS = 15 * 60_000L
+
         /** The playlist "Save for later" adds songs to. */
         const val SAVED_FOR_LATER = "Saved for later"
-
-        /** Ghost songs checked again each time the app opens (at random, for big libraries). */
 
         /** Songs the music folder Test looks for (any one found is enough). */
         private const val TEST_SONGS = 5
