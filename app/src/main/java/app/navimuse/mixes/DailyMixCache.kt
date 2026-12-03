@@ -6,6 +6,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheWriter
 import app.navimuse.NaviMuseApp
 import app.navimuse.downloads.Downloads
+import app.navimuse.net.CoverPrefetch
 import app.navimuse.playback.AudioCache
 import app.navimuse.playback.PlaybackService
 import app.navimuse.playback.Streaming
@@ -27,7 +28,8 @@ import kotlinx.coroutines.withContext
  * is on. Downloaded songs and songs already cached are skipped. The cache's usual rules apply:
  * when it's full, the songs played longest ago make room.
  *
- * It waits while music is playing, so what you're listening to (and the app) never has to share
+ * Their covers come first (they're small), so the mixes look right offline too. The songs wait
+ * while music is playing, so what you're listening to (and the app) never has to share
  * the connection with it; the early-morning run usually does it all before you're up.
  */
 @OptIn(UnstableApi::class)
@@ -65,6 +67,10 @@ object DailyMixCache {
 
     private suspend fun fill(app: NaviMuseApp, day: DailyMixes.Day): Int {
         val api = app.api() ?: return 0
+        // Covers as the rows (300 px) and the mix's own card and page (600 and 900 px) ask for them.
+        val songArt = day.home.flatMap { m -> m.songs.mapNotNull { api.coverUrl(it.coverArt, 300) } }
+        val mixArt = day.home.flatMap { m -> listOf(300, 600, 900).mapNotNull { px -> api.coverUrl(m.album.coverArt, px) } }
+        CoverPrefetch.fetch(app, mixArt + songArt)
         val budget = AudioCache.limitBytes(app.settings.value.cacheLimitMb) / 2
         var used = 0L
         var cached = 0

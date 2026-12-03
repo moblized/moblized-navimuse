@@ -394,6 +394,8 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
         LoadBox(loaded, Modifier.statusBarsPadding().padding(top = 56.dp)) { detail ->
             val p = detail.playlist
             val songs = detail.songs
+            // The covers further down, before you get there.
+            LaunchedEffect(songs) { vm.prefetchCovers(songs) }
             val from = AppViewModel.PlaySource(p.name, Route.PlaylistPage(p.id))
             LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item {

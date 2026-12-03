@@ -17,6 +17,7 @@ import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
 import app.navimuse.mixes.DailyMixCache
+import app.navimuse.net.CoverPrefetch
 import app.navimuse.mixes.DailyMixes
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
@@ -371,6 +372,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             playMix(mix)
         }
+    }
+
+    /**
+     * Fetches the covers of a list's songs in the background (rows show 300 px covers), so they're
+     * there when you scroll down, and the next time.
+     */
+    fun prefetchCovers(songs: List<Song>) {
+        val api = app.api() ?: return
+        val urls = songs.asSequence().mapNotNull { api.coverUrl(it.coverArt, 300) }.distinct().take(PREFETCH_COVERS).toList()
+        if (urls.isEmpty()) return
+        viewModelScope.launch { CoverPrefetch.fetch(app, urls) }
     }
 
     // --- Daily Mixes -----------------------------------------------------------------------
@@ -1203,6 +1215,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private const val STARRED_SHARE_MS = 10_000L
         /** How often coming back to the app looks for favourites to download. */
         private const val DOWNLOAD_SYNC_MS = 10 * 60_000L
+
+        /** Covers fetched ahead for one list, at most. */
+        private const val PREFETCH_COVERS = 200
 
         /** Making today's Daily Mixes waits this long after opening, so the screen loads first. */
         private const val DAILY_MIX_WAIT_MS = 4_000L

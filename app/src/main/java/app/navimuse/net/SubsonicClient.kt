@@ -286,7 +286,7 @@ class SubsonicClient(
 
     companion object {
         /** The few sizes covers are asked for (pixels). */
-        val COVER_SIZES = intArrayOf(150, 300, 600, 900)
+        val COVER_SIZES = intArrayOf(300, 600, 900)
 
         /**
          * [px] rounded up to one of [COVER_SIZES], so a cover shown at slightly different sizes on
