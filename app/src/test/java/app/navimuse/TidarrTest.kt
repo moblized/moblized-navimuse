@@ -111,4 +111,13 @@ class TidarrTest {
         assertEquals(listOf("DOLBY_ATMOS"), a.tags)
         assertNull(TidalParse.coverLink(null))
     }
+
+    @Test
+    fun tidalErrorsSayWhy() {
+        assertEquals(
+            "Invalid value for explicitFilter",
+            TidalParse.errorDetail("""{"errors":[{"status":"400","code":"VALUE_INVALID","detail":"Invalid value for explicitFilter"}]}"""),
+        )
+        assertNull(TidalParse.errorDetail("Bad Request"))
+    }
 }

@@ -203,7 +203,7 @@ class TidalClient(
             .addPathSegment("searchResults")
             .addPathSegment(query.trim())
             .addQueryParameter("countryCode", country)
-            .addQueryParameter("explicitFilter", "include")
+            // Explicit songs are included by default (explicitFilter=INCLUDE).
             .addQueryParameter("include", "tracks")
             .addQueryParameter("include", "albums")
             .build()
@@ -211,7 +211,9 @@ class TidalClient(
         when {
             r.code == 404 -> return@withContext TidalSearch(emptyList(), emptyList())
             r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the search down (HTTP ${r.code}). Check your app in Settings → TIDAL.")
-            r.code !in 200..299 -> throw IOException("TIDAL's search answered HTTP ${r.code}.")
+            r.code !in 200..299 -> throw IOException(
+                "TIDAL's search answered HTTP ${r.code}" + (TidalParse.errorDetail(r.body)?.let { ": $it" } ?: "."),
+            )
         }
         val doc = JSONObject(r.body)
         val found = TidalParse.searchIds(doc)
@@ -365,6 +367,13 @@ object TidalParse {
 
     private fun strings(a: JSONArray?): List<String> =
         if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+
+    /** The reason in a TIDAL error answer ({"errors": [{"detail": "…"}]}), if there is one. */
+    fun errorDetail(body: String): String? = runCatching {
+        val e = JSONObject(body).optJSONArray("errors")?.optJSONObject(0) ?: return null
+        (e.optString("detail").takeIf { it.isNotBlank() && it != "null" } ?: e.optString("title").takeIf { it.isNotBlank() && it != "null" })
+            ?.take(200)
+    }.getOrNull()
 
     fun nextLink(doc: JSONObject): String? =
         doc.optJSONObject("links")?.optString("next")?.takeIf { it.isNotBlank() && it != "null" }
