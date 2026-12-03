@@ -196,18 +196,21 @@ class TidalClient(
 
     /**
      * Songs and albums on TIDAL for [query], best first, with their artists (and albums' covers).
-     * Three requests: the search, then the songs' and the albums' details.
+     * Usually one request: the search brings them all along. Anything that came without its
+     * details is asked for after.
      */
     suspend fun search(query: String, country: String = countryCode()): TidalSearch = withContext(Dispatchers.IO) {
-        val url = api.toHttpUrl().newBuilder()
+        // TIDAL's search takes the words as a filter (it used to be /searchResults/{words}).
+        fun searchUrl(include: String) = api.toHttpUrl().newBuilder()
             .addPathSegment("searchResults")
-            .addPathSegment(query.trim())
+            .addQueryParameter("filter[query]", query.trim())
             .addQueryParameter("countryCode", country)
             // Explicit songs are included by default (explicitFilter=INCLUDE).
-            .addQueryParameter("include", "tracks")
-            .addQueryParameter("include", "albums")
+            .addQueryParameter("include", include)
             .build()
-        val r = fetch(url)
+        var r = fetch(searchUrl(SEARCH_INCLUDE))
+        // Not taking the nested ones: just the songs and albums, and their details after.
+        if (r.code == 400) r = fetch(searchUrl("tracks,albums"))
         when {
             r.code == 404 -> return@withContext TidalSearch(emptyList(), emptyList())
             r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the search down (HTTP ${r.code}). Check your app in Settings → TIDAL.")
@@ -220,24 +223,23 @@ class TidalClient(
         val trackIds = found.first.take(SEARCH_TRACKS)
         val albumIds = found.second.take(SEARCH_ALBUMS)
 
-        // What the search included (no artists yet), then the details over it.
         val tracks = TidalParse.tracks(doc, includedOnly = true).associateBy { it.id }.toMutableMap()
         val albums = TidalParse.albums(doc, includedOnly = true).associateBy { it.id }.toMutableMap()
-        if (trackIds.isNotEmpty()) orNull {
+        val tracksToFill = trackIds.filter { tracks[it]?.artists.isNullOrEmpty() }
+        val albumsToFill = albumIds.filter { id -> albums[id]?.let { it.artists.isEmpty() || it.cover == null } ?: true }
+        if (tracksToFill.isNotEmpty()) orNull {
             val detail = api.toHttpUrl().newBuilder().addPathSegment("tracks")
                 .addQueryParameter("countryCode", country)
-                .addQueryParameter("include", "artists")
-                .addQueryParameter("include", "albums")
-                .apply { trackIds.forEach { addQueryParameter("filter[id]", it) } }
+                .addQueryParameter("include", "artists,albums")
+                .apply { tracksToFill.forEach { addQueryParameter("filter[id]", it) } }
                 .build()
             TidalParse.tracks(get(detail)).forEach { tracks[it.id] = it }
         }
-        if (albumIds.isNotEmpty()) orNull {
+        if (albumsToFill.isNotEmpty()) orNull {
             val detail = api.toHttpUrl().newBuilder().addPathSegment("albums")
                 .addQueryParameter("countryCode", country)
-                .addQueryParameter("include", "artists")
-                .addQueryParameter("include", "coverArt")
-                .apply { albumIds.forEach { addQueryParameter("filter[id]", it) } }
+                .addQueryParameter("include", "artists,coverArt")
+                .apply { albumsToFill.forEach { addQueryParameter("filter[id]", it) } }
                 .build()
             TidalParse.albums(get(detail)).forEach { albums[it.id] = it }
         }
@@ -260,6 +262,9 @@ class TidalClient(
         /** Songs and albums shown from a TIDAL search. */
         private const val SEARCH_TRACKS = 10
         private const val SEARCH_ALBUMS = 8
+
+        /** What a search brings along: songs with their artists and albums, albums with artists and covers. */
+        private const val SEARCH_INCLUDE = "tracks,albums,tracks.artists,tracks.albums,albums.artists,albums.coverArt"
 
         /** Time between requests to start with, and the least once TIDAL has asked to slow down. */
         private const val MIN_GAP_MS = 500L
@@ -317,9 +322,10 @@ object TidalParse {
         }.distinctBy { it.id }
     }
 
-    /** A search's track and album ids, best first. */
+    /** A search's track and album ids, best first ("data" is a list of one result, or that result). */
     fun searchIds(doc: JSONObject): Pair<List<String>, List<String>> {
-        val data = doc.optJSONObject("data") ?: return emptyList<String>() to emptyList()
+        val data = doc.optJSONArray("data")?.optJSONObject(0) ?: doc.optJSONObject("data")
+            ?: return emptyList<String>() to emptyList()
         return relatedIds(data, "tracks") to relatedIds(data, "albums")
     }
 

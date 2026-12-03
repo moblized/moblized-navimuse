@@ -65,9 +65,9 @@ class TidarrTest {
     @Test
     fun aTidalSearchIsReadInOrder() {
         val doc = JSONObject(
-            """{"data":{"id":"eisbrecher","type":"searchResults","relationships":{
+            """{"data":[{"id":"eisbrecher","type":"searchResults","relationships":{
                 "tracks":{"data":[{"id":"t2","type":"tracks"},{"id":"t1","type":"tracks"}]},
-                "albums":{"data":[{"id":"a1","type":"albums"}]}}},
+                "albums":{"data":[{"id":"a1","type":"albums"}]}}}],
               "included":[
                 {"id":"t1","type":"tracks","attributes":{"title":"Was ist hier los?","duration":"PT3M33S","mediaTags":["LOSSLESS"]}},
                 {"id":"t2","type":"tracks","attributes":{"title":"Verrückt","duration":"PT4M1S","mediaTags":["LOSSLESS","HIRES_LOSSLESS"]}},
