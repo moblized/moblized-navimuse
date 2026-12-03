@@ -99,39 +99,70 @@ class TidalClientTest {
     @Test
     fun searchAsksTidalTheWayItWants() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        // Everything in one answer: data is a list of one search result.
         server.enqueue(
             MockResponse().setBody(
-                """{"data":{"id":"whiskey rain","type":"searchResults","relationships":{
-                      "tracks":{"data":[{"id":"1","type":"tracks"}]},"albums":{"data":[{"id":"9","type":"albums"}]}}},
-                    "included":[{"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain","duration":"PT3M6S"}},
-                                {"id":"9","type":"albums","attributes":{"title":"Whiskey Rain","releaseDate":"2023-01-01"}}]}""",
+                """{"data":[{"id":"whiskey rain","type":"searchResults","relationships":{
+                      "tracks":{"data":[{"id":"1","type":"tracks"}]},"albums":{"data":[{"id":"9","type":"albums"}]}}}],
+                    "included":[
+                      {"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain","duration":"PT3M6S"},
+                       "relationships":{"artists":{"data":[{"id":"7","type":"artists"}]},"albums":{"data":[{"id":"9","type":"albums"}]}}},
+                      {"id":"9","type":"albums","attributes":{"title":"Whiskey Rain","releaseDate":"2023-01-01"},
+                       "relationships":{"artists":{"data":[{"id":"7","type":"artists"}]},"coverArt":{"data":[{"id":"c","type":"artworks"}]}}},
+                      {"id":"7","type":"artists","attributes":{"name":"Lauren Watkins"}},
+                      {"id":"c","type":"artworks","attributes":{"files":[{"href":"https://img/640.jpg","meta":{"width":640}}]}}]}""",
             ),
         )
-        server.enqueue(
-            MockResponse().setBody(
-                """{"data":[{"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain","duration":"PT3M6S"},
-                     "relationships":{"artists":{"data":[{"id":"7","type":"artists"}]}}}],
-                    "included":[{"id":"7","type":"artists","attributes":{"name":"Lauren Watkins"}}]}""",
-            ),
-        )
-        server.enqueue(MockResponse().setBody("""{"data":[]}"""))
         val found = client().search("whiskey rain", country = "US")
         assertEquals(listOf("Lauren Watkins"), found.tracks.single().artists)
-        assertEquals("Whiskey Rain", found.albums.single().title)
+        assertEquals("Whiskey Rain", found.tracks.single().album)
+        assertEquals("https://img/640.jpg", found.albums.single().cover)
 
         server.takeRequest() // sign-in
         val search = server.takeRequest().requestUrl!!
-        assertEquals(listOf("v2", "searchResults", "whiskey rain"), search.pathSegments)
+        // The words go in filter[query] now, not in the path.
+        assertEquals(listOf("v2", "searchResults"), search.pathSegments)
+        assertEquals("whiskey rain", search.queryParameter("filter[query]"))
         assertEquals("US", search.queryParameter("countryCode"))
-        assertEquals(listOf("tracks", "albums"), search.queryParameterValues("include"))
-        // TIDAL turns down anything but INCLUDE or EXCLUDE here; the default is what's wanted.
+        assertEquals("tracks,albums,tracks.artists,tracks.albums,albums.artists,albums.coverArt", search.queryParameter("include"))
         assertNull(search.queryParameter("explicitFilter"))
+        // Nothing more to ask for.
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun searchFallsBackWhenTidalWontNest() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"errors":[{"detail":"Invalid include"}]}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"q","type":"searchResults","relationships":{"tracks":{"data":[{"id":"1","type":"tracks"}]}}}],
+                    "included":[{"id":"1","type":"tracks","attributes":{"title":"Hero"}}]}""",
+            ),
+        )
+        // The song's artists, asked for after.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"1","type":"tracks","attributes":{"title":"Hero"},
+                     "relationships":{"artists":{"data":[{"id":"7","type":"artists"}]}}}],
+                    "included":[{"id":"7","type":"artists","attributes":{"name":"Skillet"}}]}""",
+            ),
+        )
+        val found = client().search("hero", country = "US")
+        assertEquals(listOf("Skillet"), found.tracks.single().artists)
+        server.takeRequest()
+        server.takeRequest()
+        assertEquals("tracks,albums", server.takeRequest().requestUrl!!.queryParameter("include"))
+        val detail = server.takeRequest().requestUrl!!
+        assertEquals(listOf("v2", "tracks"), detail.pathSegments)
+        assertEquals(listOf("1"), detail.queryParameterValues("filter[id]"))
     }
 
     @Test
     fun aRefusedSearchSaysWhy() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
-        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"errors":[{"detail":"Bad countryCode"}]}"""))
+        // Turned down with everything, and again with just songs and albums.
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(400).setBody("""{"errors":[{"detail":"Bad countryCode"}]}""")) }
         val e = runCatching { client().search("x y z") }.exceptionOrNull()
         assertEquals("TIDAL's search answered HTTP 400: Bad countryCode", e?.message)
     }
