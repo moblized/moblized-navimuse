@@ -20,6 +20,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import app.navimuse.ui.components.SavePlaylistDialog
+import app.navimuse.ui.AppViewModel.ImportProgress
+import app.navimuse.net.TidarrStatus
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -29,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.components.ActionPill
 import app.navimuse.ui.components.FloatingTopBar
-import app.navimuse.ui.components.LocalUi
 import app.navimuse.ui.components.SectionHeader
 import app.navimuse.ui.components.SongRow
 import app.navimuse.ui.friendly
@@ -48,9 +52,10 @@ private sealed interface ImportState {
  */
 @Composable
 fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
-    val ui = LocalUi.current
     val player by vm.playerState.collectAsState()
     var attempt by remember { mutableIntStateOf(0) }
+    val downloads by vm.tidarrDownloads.collectAsState()
+    var saving by remember { mutableStateOf<ImportProgress?>(null) }
     val state by produceState<ImportState>(ImportState.Reading(), key, attempt) {
         value = ImportState.Reading()
         try {
@@ -60,6 +65,17 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
         } catch (e: Exception) {
             value = ImportState.Failed(friendly(e))
         }
+    }
+    saving?.let { p ->
+        SavePlaylistDialog(
+            songCount = p.found.size,
+            suggestedName = p.name,
+            onDismiss = { saving = null },
+            onSave = { name ->
+                vm.saveImport(key, name, p.found)
+                saving = null
+            },
+        )
     }
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar("Import", solid = true, onBack = onBack)
@@ -105,6 +121,22 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            p.tidarr?.let { t ->
+                                val text = when {
+                                    t.sent > 0 -> (if (t.sent == 1) "1 missing song is" else "${t.sent} missing songs are") +
+                                        " downloading with Tidarr. Save the playlist and they join it once Navidrome has them." +
+                                        (t.problem?.let { " ${t.left} couldn't be sent: $it" } ?: "")
+                                    else -> t.problem.orEmpty()
+                                }
+                                if (text.isNotBlank()) {
+                                    Text(
+                                        text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (t.sent > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                            }
                             if (!p.finished) {
                                 LinearProgressIndicator(
                                     progress = { if (p.total == 0) 0f else p.done.toFloat() / p.total },
@@ -113,17 +145,19 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                             }
                         }
                     }
-                    if (p.finished && p.found.isNotEmpty()) {
+                    if (p.finished && (p.found.isNotEmpty() || (p.tidarr?.sent ?: 0) > 0)) {
                         item {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 ActionPill("Save playlist", Icons.Filled.Save, Modifier.weight(1f), primary = true) {
-                                    ui.saveAsPlaylist(p.found, p.name)
+                                    saving = p
                                 }
-                                ActionPill("Play", Icons.Filled.PlayArrow, Modifier.weight(1f)) {
-                                    vm.play(p.found, from = AppViewModel.PlaySource(p.name))
+                                if (p.found.isNotEmpty()) {
+                                    ActionPill("Play", Icons.Filled.PlayArrow, Modifier.weight(1f)) {
+                                        vm.play(p.found, from = AppViewModel.PlaySource(p.name))
+                                    }
                                 }
                             }
                         }
@@ -153,12 +187,35 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                     if (p.missing.isNotEmpty()) {
                         item { SectionHeader("Not in your library (${p.missing.size})") }
                         items(p.missing) { w ->
-                            Text(
-                                w.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            )
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    w.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                w.tidalId?.let { downloads[it] }?.let { status ->
+                                    Text(
+                                        when (status) {
+                                            TidarrStatus.QUEUED -> "Waiting"
+                                            TidarrStatus.DOWNLOADING -> "Downloading"
+                                            TidarrStatus.PROCESSING -> "Almost done"
+                                            TidarrStatus.FINISHED -> "Downloaded"
+                                            TidarrStatus.FAILED -> "Failed"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = when (status) {
+                                            TidarrStatus.FAILED -> MaterialTheme.colorScheme.error
+                                            TidarrStatus.FINISHED -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

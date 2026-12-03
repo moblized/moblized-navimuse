@@ -16,6 +16,7 @@ import app.navimuse.data.Mood
 import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
+import app.navimuse.data.ImportFillIns
 import app.navimuse.mixes.DailyMixCache
 import app.navimuse.net.CoverPrefetch
 import app.navimuse.mixes.DailyMixes
@@ -149,6 +150,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         player.connect()
         if (serverInfo.value == null) refreshServerInfo()
         refreshDailyMixes()
+        // Songs from imports still on their way through Tidarr.
+        if (ImportFillIns.all.value.any { it.songId == null }) watchTidarr()
         // Favourites to download: looked at every few minutes, not on every return to the app
         // (starring a song downloads it straight away anyway).
         val now = System.currentTimeMillis()
@@ -854,38 +857,100 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Follows Tidarr's queue while something sent from here isn't done. When downloads finish,
-     * asks Navidrome for a quick scan so they show up (Tidarr can do that too).
+     * asks Navidrome for a quick scan so they show up (Tidarr can do that too), and songs for an
+     * imported playlist are added to it once Navidrome has them.
      */
     private fun watchTidarr() {
         if (tidarrWatch?.isActive == true) return
         tidarrWatch = viewModelScope.launch {
+            var lastScan = 0L
+            var lastLook = 0L
             while (true) {
-                delay(TIDARR_POLL_MS)
+                val searching = _tidarrDownloads.value.values.any { it in TIDARR_ACTIVE }
+                // Quick while something's on its way; slower while only imports wait.
+                delay(if (searching) TIDARR_POLL_MS else TIDARR_SLOW_POLL_MS)
                 val login = app.tidarrLogin.value ?: break
                 val queue = try {
                     TidarrClient(app.http, login).queue()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    continue
+                    null
                 }
-                val before = _tidarrDownloads.value
-                // Gone from the queue (cleared in Tidarr): left as it was.
-                val now = before.mapValues { (id, status) -> queue[id] ?: status }
-                _tidarrDownloads.value = now
-                val done = now.filter { (id, status) -> status == TidarrStatus.FINISHED && before[id] != TidarrStatus.FINISHED }.keys
-                if (done.isNotEmpty()) {
-                    runCatching { api().startQuickScan() }
-                    LoadCache.clear()
-                    val names = done.mapNotNull { tidarrTitles[it] }
-                    say(
-                        if (names.size == 1) "Downloaded: ${names.first()}. It shows up once Navidrome's scan finishes."
-                        else "Downloaded ${done.size} from TIDAL. They show up once Navidrome's scan finishes.",
-                    )
+                val fillIns = ImportFillIns.all.value
+                val forImports = fillIns.map { it.tidalId }.toSet()
+                if (queue != null) {
+                    val before = _tidarrDownloads.value
+                    // Gone from the queue (cleared in Tidarr): left as it was.
+                    val now = before.mapValues { (id, status) -> queue[id] ?: status }
+                    _tidarrDownloads.value = now
+                    val done = now.filter { (id, status) -> status == TidarrStatus.FINISHED && before[id] != TidarrStatus.FINISHED }.keys
+                    val importDone = fillIns.any { it.songId == null && queue[it.tidalId] == TidarrStatus.FINISHED }
+                    if ((done.isNotEmpty() || importDone) && System.currentTimeMillis() - lastScan > SCAN_GAP_MS) {
+                        runCatching { api().startQuickScan() }
+                        lastScan = System.currentTimeMillis()
+                        LoadCache.clear()
+                    }
+                    // Songs for imports are announced when they join their playlist instead.
+                    val names = done.filter { it !in forImports }.mapNotNull { tidarrTitles[it] }
+                    if (names.isNotEmpty()) {
+                        say(
+                            if (names.size == 1) "Downloaded: ${names.first()}. It shows up once Navidrome's scan finishes."
+                            else "Downloaded ${names.size} from TIDAL. They show up once Navidrome's scan finishes.",
+                        )
+                    }
+                    failedNow(before, now).filter { it !in forImports }
+                        .forEach { id -> say("Tidarr couldn't download ${tidarrTitles[id] ?: "it"}. Open Tidarr to see why.") }
                 }
-                failedNow(before, now).forEach { id -> say("Tidarr couldn't download ${tidarrTitles[id] ?: "it"}. Open Tidarr to see why.") }
-                if (now.values.none { it in TIDARR_ACTIVE }) break
+                if (fillIns.isNotEmpty() && System.currentTimeMillis() - lastLook > FILL_IN_LOOK_MS) {
+                    lastLook = System.currentTimeMillis()
+                    fillIn(queue)
+                }
+                val waiting = ImportFillIns.all.value.any { it.songId == null }
+                if (_tidarrDownloads.value.values.none { it in TIDARR_ACTIVE } && !waiting) break
             }
+        }
+    }
+
+    /**
+     * Imported songs Tidarr has downloaded: once Navidrome has them (and they play), they're
+     * added to their playlist, or kept for it until it's saved. Ones Tidarr couldn't download,
+     * or still missing after two days, are let go.
+     */
+    private suspend fun fillIn(queue: Map<String, TidarrStatus>?) {
+        val now = System.currentTimeMillis()
+        val all = ImportFillIns.all.value
+        val failed = all.filter { it.songId == null && queue?.get(it.tidalId) == TidarrStatus.FAILED }
+        val stale = all.filter { now - it.sentAt > ImportFillIns.GIVE_UP_MS }
+        ImportFillIns.remove(failed + stale)
+        if (failed.isNotEmpty()) {
+            val names = failed.joinToString(", ") { it.wanted.title }
+            say("Tidarr couldn't download ${if (failed.size == 1) names else "${failed.size} songs"} for \"${failed.first().playlistName}\". Open Tidarr to see why.")
+        }
+        // Done in Tidarr, or gone from its queue (cleared after finishing): in the library yet?
+        val look = (all - (failed + stale).toSet()).filter { f ->
+            f.songId == null && now - f.sentAt > FILL_IN_FIRST_LOOK_MS &&
+                (queue == null || queue[f.tidalId] == TidarrStatus.FINISHED || queue[f.tidalId] == null)
+        }.take(FILL_IN_BATCH)
+        val placed = HashMap<String, MutableList<Pair<ImportFillIns.FillIn, String>>>()
+        for (f in look) {
+            val song = findInLibrary(f.wanted) ?: continue
+            // An old copy that won't play: wait for the scan to bring in the new one.
+            if (runCatching { probe(song.id) }.getOrNull()?.wontPlay() == true) continue
+            val playlistId = f.playlistId
+            if (playlistId == null) {
+                ImportFillIns.found(f, song.id)
+            } else {
+                placed.getOrPut(playlistId) { ArrayList() }.add(f to song.id)
+            }
+        }
+        for ((playlistId, items) in placed) {
+            val ok = runCatching { api().addToPlaylist(playlistId, items.map { it.second }) }.isSuccess
+            if (!ok) continue
+            ImportFillIns.remove(items.map { it.first })
+            _playlistsVersion.update { it + 1 }
+            val name = items.first().first.playlistName
+            say(if (items.size == 1) "Added \"${items.first().first.wanted.title}\" to \"$name\"" else "Added ${items.size} downloaded songs to \"$name\"")
         }
     }
 
@@ -907,9 +972,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val missing: List<WantedSong>,
         /** In your library, but its file won't play: left out of the playlist. */
         val unplayable: List<Song> = emptyList(),
+        /** The songs missing (or not playing) that were sent to Tidarr, once the import is done. */
+        val tidarr: TidarrSend? = null,
     ) {
         val finished: Boolean get() = done >= total
     }
+
+    /** Missing songs from a TIDAL import sent to Tidarr: [sent] of them; [left] not, because of [problem]. */
+    data class TidarrSend(val sent: Int, val left: Int, val problem: String? = null)
 
     private val imports = HashMap<String, ImportSource>()
 
@@ -934,7 +1004,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val id = TidalLinks.playlistId(source.link) ?: throw IllegalStateException("That isn't a TIDAL playlist link.")
                 val tidal = TidalClient(app.http, login, onWait = { s -> withContext(Dispatchers.Main) { onWait(s) } })
                 val playlist = tidal.playlist(id)
-                playlist.name to playlist.tracks.map { WantedSong(it.title, it.artists, it.durationSec) }
+                playlist.name to playlist.tracks.map { WantedSong(it.title, it.artists, it.durationSec, tidalId = it.id) }
             }
             is ImportSource.SongList -> source.name to SongLists.parse(source.text)
         }
@@ -942,6 +1012,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val results = arrayOfNulls<Song>(wanted.size)
         val wontPlay = arrayOfNulls<Song>(wanted.size)
         var done = 0
+        var sent: TidarrSend? = null
         fun report() = onProgress(
             ImportProgress(
                 name,
@@ -950,6 +1021,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 (0 until done).mapNotNull { results[it] },
                 (0 until done).filter { results[it] == null && wontPlay[it] == null }.map { wanted[it] },
                 (0 until done).mapNotNull { wontPlay[it] },
+                sent,
             ),
         )
         report()
@@ -971,6 +1043,75 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             done = batch.last() + 1
             report()
         }
+        // What's missing (or won't play) comes from TIDAL through Tidarr, and joins the playlist later.
+        if (source is ImportSource.Tidal) {
+            sent = sendToTidarr(key, name, wanted.indices.filter { results[it] == null }.map { wanted[it] })
+            if (sent != null) report()
+        }
+    }
+
+    /**
+     * Sends a TIDAL import's missing songs to Tidarr (once per import) and keeps them in
+     * [ImportFillIns], to be added to the playlist when they're in your library. Null when
+     * nothing's missing.
+     */
+    private suspend fun sendToTidarr(key: String, name: String, missing: List<WantedSong>): TidarrSend? {
+        val fetch = missing.filter { it.tidalId != null }.distinctBy { it.tidalId }
+        if (fetch.isEmpty()) return null
+        val login = app.tidarrLogin.value
+            ?: return TidarrSend(0, fetch.size, "Set up Tidarr in Settings → Tidarr, and songs missing from imports download by themselves.")
+        // The import page opened again: what was sent stays sent.
+        val already = ImportFillIns.forImport(key).map { it.tidalId }.toSet()
+        val client = TidarrClient(app.http, login)
+        val added = ArrayList<ImportFillIns.FillIn>()
+        var failed = 0
+        var problem: String? = null
+        for (w in fetch) {
+            val id = w.tidalId ?: continue
+            if (id in already) continue
+            try {
+                client.add(TidarrItem(id, TidarrItem.Kind.TRACK, w.title, w.artists.joinToString(", ")))
+                added += ImportFillIns.FillIn(id, w, key, name, System.currentTimeMillis())
+                tidarrTitles[id] = w.title
+                _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed++
+                problem = friendly(e)
+                // Tidarr isn't answering at all: no point trying every song.
+                if (added.isEmpty() && failed >= 3) break
+            }
+        }
+        ImportFillIns.add(added)
+        if (added.isNotEmpty()) watchTidarr()
+        val sent = already.size + added.size
+        return TidarrSend(sent, fetch.size - sent, problem.takeIf { sent < fetch.size })
+    }
+
+    /**
+     * Saves an import's songs as a new playlist. Songs still downloading through Tidarr join it
+     * when they're in your library; ones that came in already join it now.
+     */
+    fun saveImport(key: String, name: String, songs: List<Song>) = action("Saving playlist…") {
+        val safe = PlaylistNames.safe(name)
+        val id = api().createPlaylist(safe, songs.map { it.id })
+        ImportFillIns.attach(key, id)
+        val ready = ImportFillIns.forImport(key).filter { it.songId != null }
+        if (ready.isNotEmpty()) {
+            api().addToPlaylist(id, ready.mapNotNull { it.songId })
+            ImportFillIns.remove(ready)
+        }
+        _playlistsVersion.update { it + 1 }
+        val waiting = ImportFillIns.forImport(key).size
+        say(
+            "Saved playlist \"$safe\"" +
+                when (waiting) {
+                    0 -> ""
+                    1 -> "; 1 more song joins it once Tidarr has downloaded it"
+                    else -> "; $waiting more songs join it as Tidarr downloads them"
+                },
+        )
     }
 
     /** Your library's copy of [w], if it has one (see SongMatch). Songs you deleted don't count. */
@@ -1329,6 +1470,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         /** How often Tidarr's queue is read while a download from here isn't done. */
         private const val TIDARR_POLL_MS = 5_000L
+        private const val TIDARR_SLOW_POLL_MS = 30_000L
+
+        /** Quick scans asked for, at most this often. */
+        private const val SCAN_GAP_MS = 60_000L
+
+        /** Downloaded songs for imports: looked for in the library this often, a few at a time. */
+        private const val FILL_IN_LOOK_MS = 30_000L
+        private const val FILL_IN_FIRST_LOOK_MS = 30_000L
+        private const val FILL_IN_BATCH = 10
         private val TIDARR_ACTIVE = setOf(TidarrStatus.QUEUED, TidarrStatus.DOWNLOADING, TidarrStatus.PROCESSING)
 
         /** Making today's Daily Mixes waits this long after opening, so the screen loads first. */

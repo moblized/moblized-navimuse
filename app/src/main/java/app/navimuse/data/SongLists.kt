@@ -4,7 +4,13 @@ import app.navimuse.net.Song
 import java.text.Normalizer
 
 /** A song to find in your library: what a TIDAL playlist, a file or a pasted list says it is. */
-data class WantedSong(val title: String, val artists: List<String> = emptyList(), val durationSec: Int = 0) {
+data class WantedSong(
+    val title: String,
+    val artists: List<String> = emptyList(),
+    val durationSec: Int = 0,
+    /** The song on TIDAL, when it came from a TIDAL playlist (so Tidarr can download it). */
+    val tidalId: String? = null,
+) {
     /** "Title – Artist", for the list of songs that weren't found. */
     val label: String get() = if (artists.isEmpty()) title else "$title – ${artists.joinToString(", ")}"
 }
