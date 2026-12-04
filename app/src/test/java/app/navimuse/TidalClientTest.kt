@@ -124,7 +124,10 @@ class TidalClientTest {
         assertEquals(listOf("v2", "searchResults"), search.pathSegments)
         assertEquals("whiskey rain", search.queryParameter("filter[query]"))
         assertEquals("US", search.queryParameter("countryCode"))
-        assertEquals("tracks,albums,tracks.artists,tracks.albums,albums.artists,albums.coverArt", search.queryParameter("include"))
+        assertEquals(
+            "tracks,albums,artists,tracks.artists,tracks.albums,albums.artists,albums.coverArt,artists.profileArt",
+            search.queryParameter("include"),
+        )
         assertNull(search.queryParameter("explicitFilter"))
         // Nothing more to ask for.
         assertEquals(2, server.requestCount)
@@ -152,7 +155,7 @@ class TidalClientTest {
         assertEquals(listOf("Skillet"), found.tracks.single().artists)
         server.takeRequest()
         server.takeRequest()
-        assertEquals("tracks,albums", server.takeRequest().requestUrl!!.queryParameter("include"))
+        assertEquals("tracks,albums,artists", server.takeRequest().requestUrl!!.queryParameter("include"))
         val detail = server.takeRequest().requestUrl!!
         assertEquals(listOf("v2", "tracks"), detail.pathSegments)
         assertEquals(listOf("1"), detail.queryParameterValues("filter[id]"))
@@ -165,5 +168,67 @@ class TidalClientTest {
         repeat(2) { server.enqueue(MockResponse().setResponseCode(400).setBody("""{"errors":[{"detail":"Bad countryCode"}]}""")) }
         val e = runCatching { client().search("x y z") }.exceptionOrNull()
         assertEquals("TIDAL's search answered HTTP 400: Bad countryCode", e?.message)
+    }
+
+    @Test
+    fun searchFindsArtistsWithTheirPictures() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"q","type":"searchResults","relationships":{"artists":{"data":[{"id":"7","type":"artists"}]}}}],
+                    "included":[{"id":"7","type":"artists","attributes":{"name":"Eisbrecher"},
+                                 "relationships":{"profileArt":{"data":[{"id":"p","type":"artworks"}]}}},
+                                {"id":"p","type":"artworks","attributes":{"files":[{"href":"https://img/ar.jpg","meta":{"width":480}}]}}]}""",
+            ),
+        )
+        val found = client().search("eisbrecher", country = "US")
+        assertEquals(listOf(app.navimuse.net.TidalArtist("7", "Eisbrecher", "https://img/ar.jpg")), found.artists)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun anArtistsAlbumsComeNewestFirstWithCovers() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        // Page one: two albums, one without a cover; a link to page two.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"a1","type":"albums"},{"id":"a2","type":"albums"}],
+                    "links":{"next":"/v2/artists/7/relationships/albums?countryCode=US&page%5Bcursor%5D=x"},
+                    "included":[
+                      {"id":"a1","type":"albums","attributes":{"title":"Old","releaseDate":"2006-01-01","type":"ALBUM"},
+                       "relationships":{"coverArt":{"data":[{"id":"c1","type":"artworks"}]}}},
+                      {"id":"c1","type":"artworks","attributes":{"files":[{"href":"https://img/1.jpg","meta":{"width":640}}]}},
+                      {"id":"a2","type":"albums","attributes":{"title":"New","releaseDate":"2024-05-01","type":"SINGLE"}}]}""",
+            ),
+        )
+        // Page two.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"a3","type":"albums"}],"links":{},
+                    "included":[{"id":"a3","type":"albums","attributes":{"title":"Middle","releaseDate":"2015-01-01"},
+                       "relationships":{"coverArt":{"data":[{"id":"c3","type":"artworks"}]}}},
+                      {"id":"c3","type":"artworks","attributes":{"files":[{"href":"https://img/3.jpg","meta":{"width":640}}]}}]}""",
+            ),
+        )
+        // The missing cover, asked for after.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"a2","type":"albums","attributes":{"title":"New","releaseDate":"2024-05-01","type":"SINGLE"},
+                     "relationships":{"coverArt":{"data":[{"id":"c2","type":"artworks"}]}}}],
+                    "included":[{"id":"c2","type":"artworks","attributes":{"files":[{"href":"https://img/2.jpg","meta":{"width":640}}]}}]}""",
+            ),
+        )
+        val albums = client().artistAlbums("7", "Eisbrecher", country = "US")
+        assertEquals(listOf("New", "Middle", "Old"), albums.map { it.title })
+        assertEquals(listOf("https://img/2.jpg", "https://img/3.jpg", "https://img/1.jpg"), albums.map { it.cover })
+        assertEquals("SINGLE", albums.first().kind)
+        // TIDAL left the artists out: the one asked about stands in.
+        assertEquals(listOf("Eisbrecher"), albums.last().artists)
+        server.takeRequest()
+        val first = server.takeRequest().requestUrl!!
+        assertEquals(listOf("v2", "artists", "7", "relationships", "albums"), first.pathSegments)
+        assertEquals("albums,albums.coverArt", first.queryParameter("include"))
+        assertEquals("x", server.takeRequest().requestUrl!!.queryParameter("page[cursor]"))
+        assertEquals(listOf("a2"), server.takeRequest().requestUrl!!.queryParameterValues("filter[id]"))
     }
 }

@@ -16,9 +16,9 @@ import java.io.IOException
  */
 data class TidarrLogin(val baseUrl: String, val apiKey: String)
 
-/** Something to download from TIDAL: a song or an album. */
+/** Something to download from TIDAL: a song, an album, or everything by an artist. */
 data class TidarrItem(val id: String, val kind: Kind, val title: String, val artist: String) {
-    enum class Kind(val type: String) { TRACK("track"), ALBUM("album") }
+    enum class Kind(val type: String) { TRACK("track"), ALBUM("album"), ARTIST("artist") }
 
     /** The TIDAL link Tidarr downloads from. */
     val url: String get() = "https://listen.tidal.com/${kind.type}/$id"

@@ -42,11 +42,20 @@ data class TidalAlbum(
     /** A cover image link (about 320 px), if TIDAL included one. */
     val cover: String? = null,
     val tags: List<String> = emptyList(),
+    /** TIDAL's kind of release: ALBUM, EP or SINGLE. */
+    val kind: String? = null,
 )
 
+/** An artist on TIDAL. */
+data class TidalArtist(val id: String, val name: String, val picture: String? = null)
+
 /** What a TIDAL search found, best first. */
-data class TidalSearch(val tracks: List<TidalTrack>, val albums: List<TidalAlbum>) {
-    val isEmpty: Boolean get() = tracks.isEmpty() && albums.isEmpty()
+data class TidalSearch(
+    val tracks: List<TidalTrack>,
+    val albums: List<TidalAlbum>,
+    val artists: List<TidalArtist> = emptyList(),
+) {
+    val isEmpty: Boolean get() = tracks.isEmpty() && albums.isEmpty() && artists.isEmpty()
 }
 
 data class TidalPlaylist(val name: String, val tracks: List<TidalTrack>)
@@ -209,8 +218,8 @@ class TidalClient(
             .addQueryParameter("include", include)
             .build()
         var r = fetch(searchUrl(SEARCH_INCLUDE))
-        // Not taking the nested ones: just the songs and albums, and their details after.
-        if (r.code == 400) r = fetch(searchUrl("tracks,albums"))
+        // Not taking the nested ones: just the songs, albums and artists, and their details after.
+        if (r.code == 400) r = fetch(searchUrl("tracks,albums,artists"))
         when {
             r.code == 404 -> return@withContext TidalSearch(emptyList(), emptyList())
             r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the search down (HTTP ${r.code}). Check your app in Settings → TIDAL.")
@@ -220,11 +229,13 @@ class TidalClient(
         }
         val doc = JSONObject(r.body)
         val found = TidalParse.searchIds(doc)
-        val trackIds = found.first.take(SEARCH_TRACKS)
-        val albumIds = found.second.take(SEARCH_ALBUMS)
+        val trackIds = found.tracks.take(SEARCH_TRACKS)
+        val albumIds = found.albums.take(SEARCH_ALBUMS)
+        val artistIds = found.artists.take(SEARCH_ARTISTS)
 
         val tracks = TidalParse.tracks(doc, includedOnly = true).associateBy { it.id }.toMutableMap()
         val albums = TidalParse.albums(doc, includedOnly = true).associateBy { it.id }.toMutableMap()
+        val artists = TidalParse.artists(doc, includedOnly = true).associateBy { it.id }.toMutableMap()
         val tracksToFill = trackIds.filter { tracks[it]?.artists.isNullOrEmpty() }
         val albumsToFill = albumIds.filter { id -> albums[id]?.let { it.artists.isEmpty() || it.cover == null } ?: true }
         if (tracksToFill.isNotEmpty()) orNull {
@@ -243,8 +254,65 @@ class TidalClient(
                 .build()
             TidalParse.albums(get(detail)).forEach { albums[it.id] = it }
         }
-        TidalSearch(trackIds.mapNotNull { tracks[it] }, albumIds.mapNotNull { albums[it] })
+        val artistsToFill = artistIds.filter { artists[it]?.picture == null }
+        if (artistsToFill.isNotEmpty()) orNull {
+            val detail = api.toHttpUrl().newBuilder().addPathSegment("artists")
+                .addQueryParameter("countryCode", country)
+                .addQueryParameter("include", "profileArt")
+                .apply { artistsToFill.forEach { addQueryParameter("filter[id]", it) } }
+                .build()
+            TidalParse.artists(get(detail)).forEach { artists[it.id] = it }
+        }
+        TidalSearch(trackIds.mapNotNull { tracks[it] }, albumIds.mapNotNull { albums[it] }, artistIds.mapNotNull { artists[it] })
     }
+
+    /**
+     * An artist's albums, EPs and singles on TIDAL (up to [ARTIST_PAGES] pages of 20), newest first,
+     * with covers. [artistName] stands in where TIDAL leaves an album's artists out.
+     */
+    suspend fun artistAlbums(artistId: String, artistName: String, country: String = countryCode()): List<TidalAlbum> =
+        withContext(Dispatchers.IO) {
+            fun firstPage(include: String) = api.toHttpUrl().newBuilder()
+                .addPathSegment("artists").addPathSegment(artistId)
+                .addPathSegment("relationships").addPathSegment("albums")
+                .addQueryParameter("countryCode", country)
+                .addQueryParameter("include", include)
+                .build()
+            var r = fetch(firstPage("albums,albums.coverArt"))
+            if (r.code == 400) r = fetch(firstPage("albums"))
+            when {
+                r.code == 404 -> throw IOException("TIDAL doesn't know that artist.")
+                r.code !in 200..299 -> throw IOException(
+                    "TIDAL answered HTTP ${r.code}" + (TidalParse.errorDetail(r.body)?.let { ": $it" } ?: "."),
+                )
+            }
+            val ids = ArrayList<String>()
+            val albums = LinkedHashMap<String, TidalAlbum>()
+            var doc = JSONObject(r.body)
+            var pages = 1
+            while (true) {
+                ids += TidalParse.dataIds(doc)
+                TidalParse.albums(doc, includedOnly = true).forEach { albums[it.id] = it }
+                val next = TidalParse.nextLink(doc)?.let(::resolve) ?: break
+                if (pages >= ARTIST_PAGES) break
+                doc = get(next)
+                pages++
+            }
+            // Covers (and artists) that didn't come along.
+            ids.filter { id -> albums[id]?.cover == null }.chunked(20).forEach { chunk ->
+                orNull {
+                    val detail = api.toHttpUrl().newBuilder().addPathSegment("albums")
+                        .addQueryParameter("countryCode", country)
+                        .addQueryParameter("include", "artists,coverArt")
+                        .apply { chunk.forEach { addQueryParameter("filter[id]", it) } }
+                        .build()
+                    TidalParse.albums(get(detail)).forEach { albums[it.id] = it }
+                }
+            }
+            ids.distinct().mapNotNull { albums[it] }
+                .map { if (it.artists.isEmpty()) it.copy(artists = listOf(artistName)) else it }
+                .sortedByDescending { it.year }
+        }
 
     /** A link TIDAL gives for the next page: absolute, or a path on the API. */
     private fun resolve(link: String): HttpUrl? = when {
@@ -263,8 +331,17 @@ class TidalClient(
         private const val SEARCH_TRACKS = 10
         private const val SEARCH_ALBUMS = 8
 
-        /** What a search brings along: songs with their artists and albums, albums with artists and covers. */
-        private const val SEARCH_INCLUDE = "tracks,albums,tracks.artists,tracks.albums,albums.artists,albums.coverArt"
+        private const val SEARCH_ARTISTS = 4
+
+        /** Pages of an artist's albums read (20 a page). */
+        private const val ARTIST_PAGES = 3
+
+        /**
+         * What a search brings along: songs with their artists and albums, albums with artists and
+         * covers, artists with their pictures.
+         */
+        private const val SEARCH_INCLUDE =
+            "tracks,albums,artists,tracks.artists,tracks.albums,albums.artists,albums.coverArt,artists.profileArt"
 
         /** Time between requests to start with, and the least once TIDAL has asked to slow down. */
         private const val MIN_GAP_MS = 500L
@@ -322,19 +399,40 @@ object TidalParse {
         }.distinctBy { it.id }
     }
 
-    /** A search's track and album ids, best first ("data" is a list of one result, or that result). */
-    fun searchIds(doc: JSONObject): Pair<List<String>, List<String>> {
+    /** The ids in [doc]'s data list, in order. */
+    fun dataIds(doc: JSONObject): List<String> =
+        doc.optJSONArray("data").objects().map { it.optString("id") }.filter { it.isNotBlank() }
+
+    /** What a search found, best first. */
+    data class SearchIds(val tracks: List<String>, val albums: List<String>, val artists: List<String>)
+
+    /** A search's ids, best first ("data" is a list of one result, or that result). */
+    fun searchIds(doc: JSONObject): SearchIds {
         val data = doc.optJSONArray("data")?.optJSONObject(0) ?: doc.optJSONObject("data")
-            ?: return emptyList<String>() to emptyList()
-        return relatedIds(data, "tracks") to relatedIds(data, "albums")
+            ?: return SearchIds(emptyList(), emptyList(), emptyList())
+        return SearchIds(relatedIds(data, "tracks"), relatedIds(data, "albums"), relatedIds(data, "artists"))
     }
+
+    /** Artists in [doc], with a picture where included. */
+    fun artists(doc: JSONObject, includedOnly: Boolean = false): List<TidalArtist> {
+        val included = doc.optJSONArray("included").objects()
+        val pictures = artworks(included)
+        val resources = (if (includedOnly) emptyList() else dataObjects(doc)) + included
+        return resources.filter { it.optString("type") == "artists" }.mapNotNull { ar ->
+            val name = ar.optJSONObject("attributes")?.optString("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            TidalArtist(ar.optString("id"), name, relatedIds(ar, "profileArt").firstNotNullOfOrNull { pictures[it] })
+        }.distinctBy { it.id }
+    }
+
+    private fun artworks(included: List<JSONObject>): Map<String, String?> =
+        included.filter { it.optString("type") == "artworks" }
+            .associate { it.optString("id") to coverLink(it.optJSONObject("attributes")?.optJSONArray("files")) }
 
     /** Albums in [doc], with artist names and a cover where included. */
     fun albums(doc: JSONObject, includedOnly: Boolean = false): List<TidalAlbum> {
         val included = doc.optJSONArray("included").objects()
         val artistNames = names(included, "artists", "name")
-        val covers = included.filter { it.optString("type") == "artworks" }
-            .associate { it.optString("id") to coverLink(it.optJSONObject("attributes")?.optJSONArray("files")) }
+        val covers = artworks(included)
         val resources = (if (includedOnly) emptyList() else dataObjects(doc)) + included
         return resources.filter { it.optString("type") == "albums" }.mapNotNull { al ->
             val a = al.optJSONObject("attributes") ?: return@mapNotNull null
@@ -347,6 +445,7 @@ object TidalParse {
                 trackCount = a.optInt("numberOfItems"),
                 cover = relatedIds(al, "coverArt").firstNotNullOfOrNull { covers[it] },
                 tags = strings(a.optJSONArray("mediaTags")),
+                kind = a.optString("type").takeIf { it.isNotBlank() && it != "null" },
             )
         }.distinctBy { it.id }
     }

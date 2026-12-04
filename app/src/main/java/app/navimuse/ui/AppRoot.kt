@@ -127,6 +127,8 @@ sealed interface Route {
     data class TitlePlaylist(val title: String) : Route
     /** An import of a TIDAL playlist or a song list, staged in the view model under [key]. */
     data class ImportPage(val key: String) : Route
+    /** An artist on TIDAL: their albums, to download with Tidarr. */
+    data class TidalArtistPage(val artist: app.navimuse.net.TidalArtist) : Route
     /** The same song more than once in the library (see Duplicates). */
     data object Duplicates : Route
     /** Songs moved to the Trash on the NAS, to put back. */
@@ -301,6 +303,7 @@ fun AppRoot(vm: AppViewModel) {
                                 is Route.MixPage -> MixScreen(vm, top.seed, onBack)
                                 is Route.TitlePlaylist -> TitlePlaylistScreen(vm, top.title, onBack)
                                 is Route.ImportPage -> ImportScreen(vm, top.key, onBack)
+                                is Route.TidalArtistPage -> app.navimuse.ui.screens.TidalArtistScreen(vm, top.artist, onBack)
                                 Route.Duplicates -> DuplicatesScreen(vm, onBack)
                                 Route.Trash -> TrashScreen(vm, onBack)
                                 Route.DeletedPlaylists -> app.navimuse.ui.screens.DeletedPlaylistsScreen(vm, onBack)

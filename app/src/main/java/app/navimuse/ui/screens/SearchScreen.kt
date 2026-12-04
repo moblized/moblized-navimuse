@@ -80,6 +80,14 @@ fun SearchScreen(vm: AppViewModel) {
     val tidarr by vm.tidarrLogin.collectAsState()
     val downloads by vm.tidarrDownloads.collectAsState()
     var tidal by remember { mutableStateOf<TidalLookup>(TidalLookup.Off) }
+    var askArtist by remember { mutableStateOf<app.navimuse.net.TidalArtist?>(null) }
+
+    askArtist?.let { a ->
+        DownloadArtistDialog(a, onDismiss = { askArtist = null }) {
+            askArtist = null
+            vm.downloadWithTidarr(tidarrItem(a))
+        }
+    }
 
     // TIDAL too, a little after typing stops (its limits are tight), when there's a TIDAL app.
     LaunchedEffect(query, tidalApp) {
@@ -197,9 +205,12 @@ fun SearchScreen(vm: AppViewModel) {
                     lookup = tidal,
                     librarySongs = r?.songs.orEmpty(),
                     libraryAlbums = r?.albums.orEmpty(),
+                    libraryArtists = r?.artists.orEmpty().map { it.name },
                     downloads = downloads,
                     tidarrReady = tidarr != null,
                     onDownload = vm::downloadWithTidarr,
+                    onDownloadArtist = { askArtist = it },
+                    onOpenArtist = { ui.navigate(Route.TidalArtistPage(it)) },
                 )
             }
         }

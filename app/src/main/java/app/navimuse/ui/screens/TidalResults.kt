@@ -1,6 +1,8 @@
 package app.navimuse.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +20,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import app.navimuse.net.Album
 import app.navimuse.net.Song
 import app.navimuse.net.TidalAlbum
+import app.navimuse.net.TidalArtist
 import app.navimuse.net.TidalMatch
 import app.navimuse.net.TidalSearch
 import app.navimuse.net.TidalTrack
@@ -61,9 +67,12 @@ fun LazyListScope.tidalResults(
     lookup: TidalLookup,
     librarySongs: List<Song>,
     libraryAlbums: List<Album>,
+    libraryArtists: List<String>,
     downloads: Map<String, TidarrStatus>,
     tidarrReady: Boolean,
     onDownload: (TidarrItem) -> Unit,
+    onDownloadArtist: (TidalArtist) -> Unit,
+    onOpenArtist: (TidalArtist) -> Unit,
 ) {
     if (lookup == TidalLookup.Off) return
     item(key = "tidal-header") { SectionHeader("On TIDAL") }
@@ -77,6 +86,15 @@ fun LazyListScope.tidalResults(
         is TidalLookup.Found -> {
             val r = lookup.result
             if (r.isEmpty) item(key = "tidal-none") { TidalNote("Nothing on TIDAL either.") }
+            items(r.artists, key = { "tidal-ar-${it.id}" }) { a ->
+                ArtistRow(
+                    artist = a,
+                    inLibrary = libraryArtists.any { TidalMatch.plain(it) == TidalMatch.plain(a.name) },
+                    status = downloads[a.id],
+                    onOpen = { onOpenArtist(a) },
+                    onDownload = { onDownloadArtist(a) },
+                )
+            }
             items(r.tracks, key = { "tidal-t-${it.id}" }) { t ->
                 TidalRow(
                     title = t.title + (t.version?.let { " ($it)" } ?: ""),
@@ -86,32 +104,92 @@ fun LazyListScope.tidalResults(
                     placeholder = Icons.Filled.MusicNote,
                     inLibrary = TidalMatch.inLibrary(t, librarySongs),
                     status = downloads[t.id],
-                ) { onDownload(item(t)) }
+                ) { onDownload(tidarrItem(t)) }
             }
             items(r.albums, key = { "tidal-a-${it.id}" }) { a ->
-                TidalRow(
-                    title = a.title,
-                    detail = listOfNotNull(
-                        a.artists.joinToString(", ").ifBlank { null },
-                        a.year.takeIf { it > 0 }?.toString(),
-                        a.trackCount.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
-                    ).joinToString(" · "),
-                    tags = a.tags,
-                    cover = a.cover,
-                    placeholder = Icons.Filled.Album,
-                    inLibrary = TidalMatch.inLibrary(a, libraryAlbums),
-                    status = downloads[a.id],
-                ) { onDownload(item(a)) }
+                TidalAlbumRow(a, TidalMatch.inLibrary(a, libraryAlbums), downloads[a.id]) { onDownload(tidarrItem(a)) }
             }
         }
     }
 }
 
-private fun item(t: TidalTrack) =
+private fun tidarrItem(t: TidalTrack) =
     TidarrItem(t.id, TidarrItem.Kind.TRACK, t.title, t.artists.joinToString(", "))
 
-private fun item(a: TidalAlbum) =
+fun tidarrItem(a: TidalAlbum) =
     TidarrItem(a.id, TidarrItem.Kind.ALBUM, a.title, a.artists.joinToString(", "))
+
+fun tidarrItem(a: TidalArtist) =
+    TidarrItem(a.id, TidarrItem.Kind.ARTIST, "Everything by ${a.name}", a.name)
+
+/** An album on TIDAL: cover, artist, year, kind (EP, single), songs; and its download button. */
+@Composable
+fun TidalAlbumRow(a: TidalAlbum, inLibrary: Boolean, status: TidarrStatus?, onDownload: () -> Unit) {
+    TidalRow(
+        title = a.title,
+        detail = listOfNotNull(
+            a.artists.joinToString(", ").ifBlank { null },
+            a.year.takeIf { it > 0 }?.toString(),
+            when (a.kind) {
+                "EP" -> "EP"
+                "SINGLE" -> "Single"
+                else -> null
+            },
+            a.trackCount.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" },
+        ).joinToString(" · "),
+        tags = a.tags,
+        cover = a.cover,
+        placeholder = Icons.Filled.Album,
+        inLibrary = inLibrary,
+        status = status,
+        onDownload = onDownload,
+    )
+}
+
+/** An artist on TIDAL: tap for their albums; the button downloads everything (after asking). */
+@Composable
+private fun ArtistRow(artist: TidalArtist, inLibrary: Boolean, status: TidarrStatus?, onOpen: () -> Unit, onDownload: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (artist.picture != null) AsyncImage(artist.picture, null, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(artist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (inLibrary) "Artist · in your library" else "Artist",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        // Everything by them, so it asks first; "in library" doesn't hide it (you may have only some).
+        DownloadState(inLibrary = false, status = status, onDownload = onDownload)
+    }
+}
+
+/** Asks before sending an artist's whole catalogue to Tidarr. */
+@Composable
+fun DownloadArtistDialog(artist: TidalArtist, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Download everything by ${artist.name}?") },
+        text = {
+            Text(
+                "Tidarr downloads all of their albums, EPs and singles on TIDAL. That can be a lot of music. " +
+                    "To pick albums instead, tap the artist.",
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Download all") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
 
 @Composable
 private fun TidalRow(
@@ -179,7 +257,7 @@ private fun DownloadState(inLibrary: Boolean, status: TidarrStatus?, onDownload:
 }
 
 @Composable
-private fun TidalNote(text: String) {
+fun TidalNote(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.bodyMedium,
