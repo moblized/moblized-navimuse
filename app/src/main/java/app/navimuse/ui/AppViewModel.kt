@@ -37,6 +37,7 @@ import app.navimuse.trash.TrashMover
 import app.navimuse.trash.TrashQueueWorker
 import app.navimuse.net.TidalLinks
 import app.navimuse.net.TidalLogin
+import app.navimuse.net.TidalAlbum
 import app.navimuse.net.TidalSearch
 import app.navimuse.net.TidarrClient
 import app.navimuse.net.TidarrItem
@@ -815,14 +816,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** One TIDAL client for searches, so its sign-in and its spacing between requests carry over. */
     private var tidalSearcher: Pair<TidalLogin, TidalClient>? = null
 
-    /** TIDAL's songs and albums for [query]; null when no TIDAL app is set up. */
-    suspend fun searchTidal(query: String): TidalSearch? {
+    private fun tidalBrowser(): TidalClient? {
         val login = app.tidalLogin.value ?: return null
-        val client = tidalSearcher?.takeIf { it.first == login }?.second
-            // A search shouldn't sit waiting out TIDAL's limits: one wait, then say so.
+        return tidalSearcher?.takeIf { it.first == login }?.second
+            // Browsing shouldn't sit waiting out TIDAL's limits: one wait, then say so.
             ?: TidalClient(app.http, login, maxRetries = 1).also { tidalSearcher = login to it }
-        return client.search(query)
     }
+
+    /** TIDAL's songs, albums and artists for [query]; null when no TIDAL app is set up. */
+    suspend fun searchTidal(query: String): TidalSearch? = tidalBrowser()?.search(query)
+
+    /** An artist's albums on TIDAL, newest first. */
+    suspend fun tidalArtistAlbums(id: String, name: String): List<TidalAlbum> =
+        (tidalBrowser() ?: throw IllegalStateException("Add your TIDAL app in Settings → TIDAL first.")).artistAlbums(id, name)
 
     private val _tidarrDownloads = MutableStateFlow<Map<String, TidarrStatus>>(emptyMap())
 
