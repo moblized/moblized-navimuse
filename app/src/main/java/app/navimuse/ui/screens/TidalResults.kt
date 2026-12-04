@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
@@ -71,7 +72,6 @@ fun LazyListScope.tidalResults(
     downloads: Map<String, TidarrStatus>,
     tidarrReady: Boolean,
     onDownload: (TidarrItem) -> Unit,
-    onDownloadArtist: (TidalArtist) -> Unit,
     onOpenArtist: (TidalArtist) -> Unit,
 ) {
     if (lookup == TidalLookup.Off) return
@@ -90,9 +90,7 @@ fun LazyListScope.tidalResults(
                 ArtistRow(
                     artist = a,
                     inLibrary = libraryArtists.any { TidalMatch.plain(it) == TidalMatch.plain(a.name) },
-                    status = downloads[a.id],
                     onOpen = { onOpenArtist(a) },
-                    onDownload = { onDownloadArtist(a) },
                 )
             }
             items(r.tracks, key = { "tidal-t-${it.id}" }) { t ->
@@ -119,9 +117,6 @@ private fun tidarrItem(t: TidalTrack) =
 fun tidarrItem(a: TidalAlbum) =
     TidarrItem(a.id, TidarrItem.Kind.ALBUM, a.title, a.artists.joinToString(", "))
 
-fun tidarrItem(a: TidalArtist) =
-    TidarrItem(a.id, TidarrItem.Kind.ARTIST, "Everything by ${a.name}", a.name)
-
 /** An album on TIDAL: cover, artist, year, kind (EP, single), songs; and its download button. */
 @Composable
 fun TidalAlbumRow(a: TidalAlbum, inLibrary: Boolean, status: TidarrStatus?, onDownload: () -> Unit) {
@@ -146,9 +141,12 @@ fun TidalAlbumRow(a: TidalAlbum, inLibrary: Boolean, status: TidarrStatus?, onDo
     )
 }
 
-/** An artist on TIDAL: tap for their albums; the button downloads everything (after asking). */
+/**
+ * An artist on TIDAL: tap for their albums. Downloading is from there, where what you have
+ * already is left out (a whole artist at once would bring duplicates).
+ */
 @Composable
-private fun ArtistRow(artist: TidalArtist, inLibrary: Boolean, status: TidarrStatus?, onOpen: () -> Unit, onDownload: () -> Unit) {
+private fun ArtistRow(artist: TidalArtist, inLibrary: Boolean, onOpen: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -169,24 +167,24 @@ private fun ArtistRow(artist: TidalArtist, inLibrary: Boolean, status: TidarrSta
                 maxLines = 1,
             )
         }
-        // Everything by them, so it asks first; "in library" doesn't hide it (you may have only some).
-        DownloadState(inLibrary = false, status = status, onDownload = onDownload)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Their albums", Modifier.padding(end = 12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** Asks before sending an artist's whole catalogue to Tidarr. */
+/** Asks before sending an artist's albums you don't have to Tidarr. */
 @Composable
-fun DownloadArtistDialog(artist: TidalArtist, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+fun DownloadMissingDialog(artist: TidalArtist, missing: Int, have: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Download everything by ${artist.name}?") },
+        title = { Text("Download $missing by ${artist.name}?") },
         text = {
             Text(
-                "Tidarr downloads all of their albums, EPs and singles on TIDAL. That can be a lot of music. " +
-                    "To pick albums instead, tap the artist.",
+                (if (missing == 1) "The 1 album, EP or single" else "The $missing albums, EPs and singles") +
+                    " of theirs on TIDAL that aren't in your library go to Tidarr." +
+                    if (have > 0) " The $have you have already are left out, so nothing doubles up." else "",
             )
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Download all") } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Download $missing") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
