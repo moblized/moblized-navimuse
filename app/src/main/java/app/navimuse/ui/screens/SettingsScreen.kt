@@ -14,6 +14,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import app.navimuse.ui.components.rememberQrScanner
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CloudOff
@@ -95,7 +100,8 @@ private enum class SettingsTab(val label: String) {
 
 @Composable
 fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
-    var confirmLogout by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf<app.navimuse.data.Store.Account?>(null) }
+    val accounts by vm.accounts.collectAsState()
     var confirmRemoveDownloads by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val tabs = SettingsTab.entries
@@ -130,7 +136,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { tabs[it].name }) { page ->
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                 when (tabs[page]) {
-                    SettingsTab.GENERAL -> GeneralSettings(vm, onLogOut = { confirmLogout = true })
+                    SettingsTab.GENERAL -> GeneralSettings(vm, onRemove = { confirmRemove = it })
                     SettingsTab.PLAYBACK -> PlaybackSettings(vm)
                     SettingsTab.DOWNLOADS -> DownloadSettings(vm, onRemoveAll = { confirmRemoveDownloads = true })
                     SettingsTab.LOOK -> LookSettings(vm)
@@ -159,41 +165,92 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
         )
     }
 
-    if (confirmLogout) {
+    confirmRemove?.let { account ->
+        val last = accounts.size <= 1
+        val inUse = account.key == vm.accountKey()
+        val next = accounts.firstOrNull { it.key != account.key }
         AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out?") },
-            text = { Text("Playback stops, and your login and downloads are removed from this phone. Nothing on the server changes.") },
+            onDismissRequest = { confirmRemove = null },
+            title = { Text(if (last) "Log out?" else "Remove ${account.username} from this phone?") },
+            text = {
+                Text(
+                    when {
+                        last -> "Playback stops, and your login and downloads are removed from this phone. Nothing on the server changes."
+                        inUse -> "Playback stops and NaviMuse switches to ${next?.username}. Nothing on the server changes."
+                        else -> "You can add it again any time. Nothing on the server changes."
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmLogout = false
-                    vm.logOut()
-                }) { Text("Log out") }
+                    confirmRemove = null
+                    vm.removeAccount(account)
+                }) { Text(if (last) "Log out" else "Remove") }
             },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
     }
 }
 
 /** General: your Navidrome account, safety, AudioMuse-AI, updates and the app's version. */
 @Composable
-private fun GeneralSettings(vm: AppViewModel, onLogOut: () -> Unit) {
+private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store.Account) -> Unit) {
     val ui = LocalUi.current
     val settings by vm.settings.collectAsState()
     val login by vm.login.collectAsState()
     val info by vm.serverInfo.collectAsState()
+    val accounts by vm.accounts.collectAsState()
+    val scan = rememberQrScanner("Point at the setup code on your other NaviMuse") { vm.useScannedSetup(it) }
     Group("Navidrome")
+    // Every account signed in to here: the one in use first; tap another to switch to it.
+    val inUse = "${login?.username}@${login?.baseUrl}"
+    accounts.sortedByDescending { it.key == inUse }.forEach { a ->
+        val current = a.key == inUse
+        ListItem(
+            headlineContent = { Text(a.username) },
+            supportingContent = {
+                Text(
+                    if (current) {
+                        listOfNotNull(a.baseUrl, info?.serverVersion?.let { "${info?.serverType ?: "Server"} $it" }, "In use").joinToString("\n")
+                    } else {
+                        "${a.baseUrl}\nTap to switch"
+                    },
+                )
+            },
+            leadingContent = {
+                Icon(
+                    Icons.Filled.AccountCircle,
+                    null,
+                    tint = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailingContent = {
+                IconButton(onClick = { onRemove(a) }) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, if (accounts.size <= 1) "Log out" else "Remove ${a.username} from this phone")
+                }
+            },
+            modifier = if (current) Modifier else Modifier.clickable { vm.switchAccount(a) },
+        )
+    }
     ListItem(
-        headlineContent = { Text(login?.username ?: "") },
-        supportingContent = {
-            Text(
-                listOfNotNull(
-                    login?.baseUrl,
-                    info?.serverVersion?.let { "${info?.serverType ?: "Server"} $it" },
-                ).joinToString("\n"),
-            )
-        },
-        trailingContent = { IconButton(onClick = onLogOut) { Icon(Icons.AutoMirrored.Filled.Logout, "Log out") } },
+        headlineContent = { Text("Add another account") },
+        supportingContent = { Text("Sign in as someone else; switch between accounts here") },
+        leadingContent = { Icon(Icons.Filled.PersonAdd, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        modifier = Modifier.clickable { vm.addAccount() },
+    )
+
+    Group("Other devices")
+    LinkRow(
+        "Set up another device",
+        "Install NaviMuse there and copy this setup to it: two QR codes, nothing to type",
+        Icons.Filled.QrCode2,
+        Route.DeviceSetupPage,
+    )
+    ListItem(
+        headlineContent = { Text("Copy from another device") },
+        supportingContent = { Text("Scan the setup code shown on your other NaviMuse") },
+        leadingContent = { Icon(Icons.Filled.QrCodeScanner, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        modifier = Modifier.clickable { scan() },
     )
     ListItem(
         headlineContent = { Text("Safety") },

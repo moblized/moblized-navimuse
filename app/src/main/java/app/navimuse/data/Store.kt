@@ -89,7 +89,44 @@ class Store(context: Context) {
             .putString("username", username)
             .putString("password", SecretBox.encrypt(password))
             .apply()
+        saveAccount(Account(baseUrl, username, password))
     }
+
+    /** A Navidrome account signed in to on this phone, to switch back to. */
+    data class Account(val baseUrl: String, val username: String, val password: String) {
+        val key: String get() = "$username@$baseUrl"
+    }
+
+    /** Every account signed in to here (the one in use too), oldest first. */
+    fun accounts(): List<Account> {
+        val saved = runCatching {
+            val a = org.json.JSONArray(prefs.getString("accounts", "[]"))
+            (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val pass = SecretBox.decrypt(o.optString("password")) ?: return@mapNotNull null
+                Account(o.optString("url"), o.optString("user"), pass).takeIf { it.baseUrl.isNotBlank() && it.username.isNotBlank() }
+            }
+        }.getOrDefault(emptyList())
+        // From before there were several: the one signed in.
+        val current = server()?.let { Account(it.baseUrl, it.username, it.password) }
+        return if (current != null && saved.none { it.key == current.key }) saved + current else saved
+    }
+
+    private fun saveAccounts(list: List<Account>) {
+        val a = org.json.JSONArray()
+        list.forEach { acc ->
+            a.put(org.json.JSONObject().put("url", acc.baseUrl).put("user", acc.username).put("password", SecretBox.encrypt(acc.password)))
+        }
+        prefs.edit().putString("accounts", a.toString()).apply()
+    }
+
+    /** Adds [account], or updates its password. */
+    fun saveAccount(account: Account) {
+        val list = accounts()
+        saveAccounts(if (list.any { it.key == account.key }) list.map { if (it.key == account.key) account else it } else list + account)
+    }
+
+    fun removeAccount(key: String) = saveAccounts(accounts().filterNot { it.key == key })
 
     fun clearServer() {
         prefs.edit().remove("serverUrl").remove("username").remove("password").apply()

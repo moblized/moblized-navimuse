@@ -27,6 +27,8 @@ object ImportFillIns {
         val sentAt: Long,
         val playlistId: String? = null,
         val songId: String? = null,
+        /** The account the import was made in ("user@server"; "" from before accounts). */
+        val account: String = "",
     )
 
     /** How long a song is waited for before it's given up on. */
@@ -79,7 +81,8 @@ object ImportFillIns {
                     .put("playlistName", f.playlistName)
                     .put("sentAt", f.sentAt)
                     .put("playlistId", f.playlistId ?: "")
-                    .put("songId", f.songId ?: ""),
+                    .put("songId", f.songId ?: "")
+                    .put("account", f.account),
             )
         }
     }.toString()
@@ -98,6 +101,7 @@ object ImportFillIns {
                 sentAt = o.optLong("sentAt"),
                 playlistId = o.optString("playlistId").ifEmpty { null },
                 songId = o.optString("songId").ifEmpty { null },
+                account = o.optString("account"),
             )
         }
     }

@@ -141,6 +141,8 @@ sealed interface Route {
     data object Favourites : Route
     data object Downloads : Route
     data object SettingsPage : Route
+    /** Install NaviMuse on another device and copy this setup to it. */
+    data object DeviceSetupPage : Route
     data object Safety : Route
 }
 
@@ -313,6 +315,7 @@ fun AppRoot(vm: AppViewModel) {
                                 Route.Favourites -> FavouritesScreen(vm, onBack)
                                 Route.Downloads -> DownloadsScreen(vm, onBack)
                                 Route.SettingsPage -> SettingsScreen(vm, onBack)
+                                Route.DeviceSetupPage -> app.navimuse.ui.screens.DeviceSetupScreen(vm, onBack)
                                 Route.Safety -> SafetyScreen(vm, onBack)
                             }
                         }
