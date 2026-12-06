@@ -247,8 +247,15 @@ fun AppRoot(vm: AppViewModel) {
         )
     }
 
-    BackHandler(enabled = showPlayer || stack.isNotEmpty()) {
-        if (showPlayer) showPlayer = false else popPage()
+    // Back: closes the player, then the open page, then from another tab goes Home (your start
+    // tab); only Home's back leaves the app.
+    val homeTab = look.startTab.tab().takeIf { it in tabs } ?: tabs.first()
+    BackHandler(enabled = showPlayer || stack.isNotEmpty() || tab != homeTab) {
+        when {
+            showPlayer -> showPlayer = false
+            stack.isNotEmpty() -> popPage()
+            else -> tab = homeTab
+        }
     }
 
     CompositionLocalProvider(LocalUi provides actions) {
