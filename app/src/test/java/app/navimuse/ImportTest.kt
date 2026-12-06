@@ -148,4 +148,18 @@ class ImportTest {
         assertEquals("album", SongMatch.best(WantedSong("Hero", listOf("Skillet"), 186), library)?.id)
         assertTrue(SongMatch.ranked(WantedSong("Monster", listOf("Skillet")), library).isEmpty())
     }
+
+    @Test
+    fun tidalLinksOfEveryKind() {
+        val id = "0b5f6b5e-7a4d-4b2f-9b3a-0f2f8a1c2d3e"
+        assertEquals(app.navimuse.net.TidalLink.Playlist(id), app.navimuse.net.TidalLinks.parse("https://tidal.com/browse/playlist/$id"))
+        assertEquals(app.navimuse.net.TidalLink.Mix("0013a1b2c3d4e5f6a7b8c9d0e1f2"), app.navimuse.net.TidalLinks.parse("https://tidal.com/browse/mix/0013a1b2c3d4e5f6a7b8c9d0e1f2?u"))
+        assertEquals(app.navimuse.net.TidalLink.Album("251082404"), app.navimuse.net.TidalLinks.parse("https://listen.tidal.com/album/251082404"))
+        // A song under its album is the song (its radio), not the album.
+        assertEquals(app.navimuse.net.TidalLink.TrackRadio("77"), app.navimuse.net.TidalLinks.parse("https://tidal.com/browse/album/5/track/77"))
+        assertEquals(app.navimuse.net.TidalLink.TrackRadio("77"), app.navimuse.net.TidalLinks.parse("Check this out https://tidal.com/track/77/u"))
+        assertEquals(app.navimuse.net.TidalLink.ArtistRadio("3529"), app.navimuse.net.TidalLinks.parse("https://tidal.com/browse/artist/3529"))
+        assertNull(app.navimuse.net.TidalLinks.parse("Skillet - Rise Up"))
+        assertNull(app.navimuse.net.TidalLinks.parse("https://example.com/album/5"))
+    }
 }

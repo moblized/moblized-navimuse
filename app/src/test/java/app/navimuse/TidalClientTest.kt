@@ -231,4 +231,77 @@ class TidalClientTest {
         assertEquals("x", server.takeRequest().requestUrl!!.queryParameter("page[cursor]"))
         assertEquals(listOf("a2"), server.takeRequest().requestUrl!!.queryParameterValues("filter[id]"))
     }
+
+    @Test
+    fun aSongsRadioIsReadFromItsMix() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        // The radio: a mix (a playlist), named.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"mix1","type":"playlists"}],
+                    "included":[{"id":"mix1","type":"playlists","attributes":{"name":"Whiskey Rain Radio"}}]}""",
+            ),
+        )
+        // Its songs.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"1","type":"tracks"},{"id":"2","type":"tracks"}],
+                    "included":[{"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain"}},
+                                {"id":"2","type":"tracks","attributes":{"title":"Rum"}}]}""",
+            ),
+        )
+        // Their artists.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"1","type":"tracks","attributes":{"title":"Whiskey Rain"},"relationships":{"artists":{"data":[{"id":"a","type":"artists"}]}}}],
+                    "included":[{"id":"a","type":"artists","attributes":{"name":"Lauren Watkins"}}]}""",
+            ),
+        )
+        val radio = client().read(app.navimuse.net.TidalLink.TrackRadio("1"), country = "US")
+        assertEquals("Whiskey Rain Radio", radio.name)
+        assertEquals(listOf("Whiskey Rain", "Rum"), radio.tracks.map { it.title })
+        assertEquals(listOf("Lauren Watkins"), radio.tracks.first().artists)
+        server.takeRequest()
+        assertEquals(listOf("v2", "tracks", "1", "relationships", "radio"), server.takeRequest().requestUrl!!.pathSegments)
+        assertEquals(listOf("v2", "playlists", "mix1", "relationships", "items"), server.takeRequest().requestUrl!!.pathSegments)
+    }
+
+    @Test
+    fun anArtistsRadioCanListItsSongsDirectly() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"9","type":"tracks"}],
+                    "included":[{"id":"9","type":"tracks","attributes":{"title":"Hero"}}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"data":[]}""")) // artists of the songs
+        server.enqueue(MockResponse().setBody("""{"data":{"id":"3529","type":"artists","attributes":{"name":"Skillet"}}}"""))
+        val radio = client().read(app.navimuse.net.TidalLink.ArtistRadio("3529"), country = "US")
+        assertEquals("Skillet radio", radio.name)
+        assertEquals(listOf("Hero"), radio.tracks.map { it.title })
+    }
+
+    @Test
+    fun anAlbumIsNamedAfterItselfAndItsArtist() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":{"id":"5","type":"albums","attributes":{"title":"Sturmfahrt"},
+                     "relationships":{"artists":{"data":[{"id":"a","type":"artists"}]}}},
+                    "included":[{"id":"a","type":"artists","attributes":{"name":"Eisbrecher"}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"1","type":"tracks"},{"id":"v","type":"videos"}],
+                    "included":[{"id":"1","type":"tracks","attributes":{"title":"Was ist hier los?"}}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"data":[]}"""))
+        val album = client().read(app.navimuse.net.TidalLink.Album("5"), country = "US")
+        assertEquals("Sturmfahrt – Eisbrecher", album.name)
+        // Videos are left out.
+        assertEquals(listOf("Was ist hier los?"), album.tracks.map { it.title })
+    }
 }

@@ -61,14 +61,45 @@ data class TidalSearch(
 data class TidalPlaylist(val name: String, val tracks: List<TidalTrack>)
 
 /** Reading TIDAL playlist links: https://tidal.com/browse/playlist/<id>, listen.tidal.com/playlist/<id>… */
+/** What a TIDAL link points at, for importing its songs. */
+sealed interface TidalLink {
+    data class Playlist(val id: String) : TidalLink
+
+    /** A mix: a song's or artist's radio someone shared, My Mix, a Daily Discovery… */
+    data class Mix(val id: String) : TidalLink
+
+    data class Album(val id: String) : TidalLink
+
+    /** A song: its radio (songs like it). */
+    data class TrackRadio(val id: String) : TidalLink
+
+    /** An artist: their radio. */
+    data class ArtistRadio(val id: String) : TidalLink
+}
+
 object TidalLinks {
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val link = Regex("tidal\\.com/(?:[a-z]+/)*playlist/(${uuid.pattern})", RegexOption.IGNORE_CASE)
+    private val mix = Regex("tidal\\.com/(?:[a-z]+/)*mix/([0-9a-zA-Z]{8,64})", RegexOption.IGNORE_CASE)
+    // A song's link can sit under its album's: album/1/track/2.
+    private val track = Regex("tidal\\.com/(?:[a-z]+/)*(?:album/\\d+/)?track/(\\d+)", RegexOption.IGNORE_CASE)
+    private val album = Regex("tidal\\.com/(?:[a-z]+/)*album/(\\d+)", RegexOption.IGNORE_CASE)
+    private val artist = Regex("tidal\\.com/(?:[a-z]+/)*artist/(\\d+)", RegexOption.IGNORE_CASE)
 
     /** The playlist id in a TIDAL link anywhere in [text] (or a bare id), else null. */
     fun playlistId(text: String): String? =
         link.find(text)?.groupValues?.get(1)?.lowercase()
             ?: text.trim().takeIf { uuid.matches(it) }?.lowercase()
+
+    /** What the TIDAL link anywhere in [text] points at (a bare id is a playlist), else null. */
+    fun parse(text: String): TidalLink? {
+        playlistId(text)?.let { return TidalLink.Playlist(it) }
+        mix.find(text)?.let { return TidalLink.Mix(it.groupValues[1]) }
+        track.find(text)?.let { return TidalLink.TrackRadio(it.groupValues[1]) }
+        album.find(text)?.let { return TidalLink.Album(it.groupValues[1]) }
+        artist.find(text)?.let { return TidalLink.ArtistRadio(it.groupValues[1]) }
+        return null
+    }
 }
 
 /**
@@ -143,10 +174,13 @@ class TidalClient(
         return send(request)
     }
 
-    private suspend fun get(url: HttpUrl): JSONObject {
+    private suspend fun get(
+        url: HttpUrl,
+        missing: String = "TIDAL can't find that playlist. Only public playlists can be read: in TIDAL, make it public, then copy its link again.",
+    ): JSONObject {
         val r = fetch(url)
         when {
-            r.code == 404 -> throw IOException("TIDAL can't find that playlist. Only public playlists can be read: in TIDAL, make it public, then copy its link again.")
+            r.code == 404 -> throw IOException(missing)
             r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the request down (HTTP ${r.code}). Only public playlists can be read.")
             r.code !in 200..299 -> throw IOException("TIDAL answered HTTP ${r.code}.")
         }
@@ -167,24 +201,123 @@ class TidalClient(
         val name = orNull {
             TidalParse.playlistName(get(api.toHttpUrl().newBuilder().addPathSegments("playlists/$id").addQueryParameter("countryCode", country).build()))
         }
-
-        // The songs, a page at a time, with their details included.
-        val order = ArrayList<String>()
-        val tracks = HashMap<String, TidalTrack>()
-        var next: HttpUrl? = api.toHttpUrl().newBuilder()
+        val first = api.toHttpUrl().newBuilder()
             .addPathSegments("playlists/$id/relationships/items")
             .addQueryParameter("countryCode", country)
             .addQueryParameter("include", "items")
             .build()
+        TidalPlaylist(name ?: "TIDAL playlist", songs(first, country))
+    }
+
+    /** The songs of whatever [link] points at, and a name for them. */
+    suspend fun read(link: TidalLink, country: String = countryCode()): TidalPlaylist = when (link) {
+        is TidalLink.Playlist -> playlist(link.id, country)
+        is TidalLink.Mix -> mix(link.id, country)
+        is TidalLink.Album -> album(link.id, country)
+        is TidalLink.TrackRadio -> radio("tracks", link.id, country)
+        is TidalLink.ArtistRadio -> radio("artists", link.id, country)
+    }
+
+    /** A mix (a shared radio, My Mix…), read like a playlist, which is how TIDAL's API keeps them. */
+    suspend fun mix(id: String, country: String = countryCode()): TidalPlaylist = try {
+        playlist(id, country).let { if (it.name == "TIDAL playlist") it.copy(name = "TIDAL mix") else it }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        throw IOException(
+            "TIDAL won't let apps read that mix. For a song's or artist's radio, share the song or the artist " +
+                "from TIDAL instead and import that link: the app makes the same radio from it.",
+            e,
+        )
+    }
+
+    /** An album's songs, named "Album – Artist". */
+    suspend fun album(id: String, country: String = countryCode()): TidalPlaylist = withContext(Dispatchers.IO) {
+        val about = orNull {
+            get(
+                api.toHttpUrl().newBuilder().addPathSegment("albums").addPathSegment(id)
+                    .addQueryParameter("countryCode", country).addQueryParameter("include", "artists").build(),
+                missing = "TIDAL can't find that album.",
+            )
+        }
+        val album = about?.let { TidalParse.albums(it).firstOrNull() }
+        val first = api.toHttpUrl().newBuilder()
+            .addPathSegments("albums/$id/relationships/items")
+            .addQueryParameter("countryCode", country)
+            .addQueryParameter("include", "items")
+            .build()
+        val name = album?.let { a -> a.title + (a.artists.firstOrNull()?.let { " – $it" } ?: "") } ?: "TIDAL album"
+        TidalPlaylist(name, songs(first, country, missing = "TIDAL can't find that album."))
+    }
+
+    /**
+     * A song's or artist's radio ([kind] "tracks" or "artists"): TIDAL answers with the radio's mix
+     * (a playlist, read for its songs) or with the songs themselves.
+     */
+    suspend fun radio(kind: String, id: String, country: String = countryCode()): TidalPlaylist = withContext(Dispatchers.IO) {
+        val what = if (kind == "tracks") "song" else "artist"
+        val doc = get(
+            api.toHttpUrl().newBuilder().addPathSegment(kind).addPathSegment(id)
+                .addPathSegments("relationships/radio")
+                .addQueryParameter("countryCode", country)
+                .addQueryParameter("include", "radio")
+                .build(),
+            missing = "TIDAL has no radio for that $what.",
+        )
+        val related = TidalParse.related(doc)
+        val mixId = related.firstOrNull { it.second == "playlists" || it.second == "mixes" }?.first
+        val found: List<TidalTrack>
+        var name: String? = null
+        if (mixId != null) {
+            name = TidalParse.names(doc, "playlists").firstOrNull() ?: TidalParse.names(doc, "mixes").firstOrNull()
+            val first = api.toHttpUrl().newBuilder()
+                .addPathSegments("playlists/$mixId/relationships/items")
+                .addQueryParameter("countryCode", country)
+                .addQueryParameter("include", "items")
+                .build()
+            found = songs(first, country, missing = "TIDAL has no radio for that $what.")
+        } else {
+            found = songsOf(doc, country)
+        }
+        if (found.isEmpty()) throw IOException("TIDAL's radio for that $what came back empty.")
+        // "<song or artist> radio", when the mix has no name of its own.
+        if (name.isNullOrBlank()) {
+            name = orNull {
+                val about = get(
+                    api.toHttpUrl().newBuilder().addPathSegment(kind).addPathSegment(id)
+                        .addQueryParameter("countryCode", country).build(),
+                )
+                if (kind == "tracks") TidalParse.tracks(about).firstOrNull()?.title else TidalParse.artists(about).firstOrNull()?.name
+            }?.let { "$it radio" } ?: "TIDAL radio"
+        }
+        TidalPlaylist(name ?: "TIDAL radio", found)
+    }
+
+    /** The songs listed from [first] on, page by page, with their artists. */
+    private suspend fun songs(first: HttpUrl, country: String, missing: String? = null): List<TidalTrack> {
+        // The songs, a page at a time, with their details included.
+        val order = ArrayList<String>()
+        val tracks = HashMap<String, TidalTrack>()
+        var next: HttpUrl? = first
         var pages = 0
         while (next != null && pages < MAX_PAGES) {
-            val page = get(next)
+            val page = if (pages == 0 && missing != null) get(next, missing) else get(next)
             val items = TidalParse.items(page)
             order += items.ids
             tracks += items.tracks.associateBy { it.id }
             next = TidalParse.nextLink(page)?.let(::resolve)
             pages++
         }
+        return withArtists(order, tracks, country)
+    }
+
+    /** The songs in [doc] itself (a radio listing them directly), with their artists. */
+    private suspend fun songsOf(doc: JSONObject, country: String): List<TidalTrack> {
+        val items = TidalParse.items(doc)
+        return withArtists(items.ids, items.tracks.associateBy { it.id }.toMutableMap(), country)
+    }
+
+    private suspend fun withArtists(order: List<String>, tracks: MutableMap<String, TidalTrack>, country: String): List<TidalTrack> {
 
         // Artist names come with the tracks themselves, a batch at a time.
         for (ids in order.distinct().chunked(20)) {
@@ -200,7 +333,7 @@ class TidalClient(
                 }
             }
         }
-        TidalPlaylist(name ?: "TIDAL playlist", order.mapNotNull { tracks[it] })
+        return order.mapNotNull { tracks[it] }
     }
 
     /**
@@ -365,6 +498,17 @@ object TidalParse {
         doc.optJSONObject("data")?.optJSONObject("attributes")?.optString("name")?.takeIf { it.isNotBlank() }
 
     data class Items(val ids: List<String>, val tracks: List<TidalTrack>)
+
+    /** [doc]'s data as (id, type) pairs, in order. */
+    fun related(doc: JSONObject): List<Pair<String, String>> =
+        dataObjects(doc).map { it.optString("id") to it.optString("type") }.filter { it.first.isNotBlank() }
+
+    /** Names (or titles) of the included resources of [type]. */
+    fun names(doc: JSONObject, type: String): List<String> =
+        doc.optJSONArray("included").objects().filter { it.optString("type") == type }.mapNotNull { r ->
+            val a = r.optJSONObject("attributes") ?: return@mapNotNull null
+            (a.optString("name").takeIf { it.isNotBlank() } ?: a.optString("title").takeIf { it.isNotBlank() })
+        }
 
     /** A page of a playlist's items: the track ids in order, and any tracks included with them. */
     fun items(doc: JSONObject): Items {

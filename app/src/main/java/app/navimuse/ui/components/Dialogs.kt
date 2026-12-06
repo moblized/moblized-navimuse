@@ -211,7 +211,7 @@ fun ImportPlaylistDialog(
 ) {
     val context = LocalContext.current
     var text by remember { mutableStateOf("") }
-    val isLink = TidalLinks.playlistId(text) != null
+    val isLink = TidalLinks.parse(text) != null
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         val body = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull()
@@ -228,7 +228,8 @@ fun ImportPlaylistDialog(
         text = {
             Column {
                 Text(
-                    "Paste a TIDAL playlist link, or the songs one per line (Artist - Title). Or pick a file: a CSV exported from TIDAL by TuneMyMusic or Soundiiz works.",
+                    "Paste a TIDAL link: a playlist, a mix, an album, or a song or artist (for its radio). Or the songs one per line " +
+                        "(Artist - Title), or pick a file: a CSV exported from TIDAL by TuneMyMusic or Soundiiz works.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
