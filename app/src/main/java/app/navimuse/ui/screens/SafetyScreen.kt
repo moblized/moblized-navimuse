@@ -47,7 +47,7 @@ private val neverDoes = listOf(
     "Replace the songs in an existing playlist",
     "Remove songs from a playlist",
     "Make playlists ending in _automatic (AudioMuse-AI deletes those)",
-    "Start a library scan, or change users, shares or radio stations",
+    "Start a full library scan, or change or delete users, shares or radio stations",
     "Ask AudioMuse-AI to clean up, re-cluster or delete anything (only searches are sent)",
 )
 
@@ -57,6 +57,7 @@ private val canDo = listOf(
     "Delete one of your own playlists when you confirm it (restorable for 30 days)",
     "Add and remove favourites (hearts)",
     "Report what you play, so play counts stay right",
+    "Create a new account when you're an admin and tap Create (an account that's there is never changed)",
 )
 
 @Composable

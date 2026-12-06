@@ -198,6 +198,12 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         _serverInfo.value = null
     }
 
+    /** Keeps [account] on this phone, to switch to later, without switching to it now. */
+    fun keepAccount(account: app.navimuse.data.Store.Account) {
+        store.saveAccount(account)
+        _accounts.value = store.accounts()
+    }
+
     /** Signs out to add another account; the saved ones (and downloads) stay. */
     fun addAccount() {
         player.stopAndClear()

@@ -97,15 +97,70 @@ object SafetyGuard {
         }
     }
 
+    /** How long a confirmed account create, or giving a new account its libraries, may take to be sent. */
+    private const val ACCOUNT_WINDOW_MS = 60_000L
+
+    /** Until when one account create may be sent (0: none confirmed). */
+    @Volatile private var accountCreateUntil = 0L
+
+    /** Accounts the app just made, with until when they may be given their libraries. */
+    private val libraryGrants = HashMap<String, Long>()
+
     /**
-     * Requests to Navidrome's own (non-Subsonic) API: signing in, and reading one song's details
-     * to learn where its file really is. Nothing that changes anything.
+     * Lets one new account be created, in the next minute. Only the app's Create account
+     * confirmation calls this; a create without it is refused like any other request.
      */
-    fun checkNavidromeNative(httpMethod: String, path: String) {
+    fun permitAccountCreate(now: Long = System.currentTimeMillis()) {
+        accountCreateUntil = now + ACCOUNT_WINDOW_MS
+    }
+
+    /**
+     * Lets the account the app just created (and only that one) be given its libraries, once, in
+     * the next minute. An account that was already there never has its libraries changed.
+     */
+    fun permitLibraryGrant(userId: String, now: Long = System.currentTimeMillis()) {
+        synchronized(libraryGrants) { libraryGrants[userId] = now + ACCOUNT_WINDOW_MS }
+    }
+
+    /** Takes back an unused account create and library grants (after a create, made or not). */
+    fun withdrawAccountCreate() {
+        accountCreateUntil = 0L
+        synchronized(libraryGrants) { libraryGrants.clear() }
+    }
+
+    private val songPath = Regex(".*/api/song/[A-Za-z0-9_-]+$")
+    private val userLibraryPath = Regex(".*/api/user/([A-Za-z0-9_-]+)/library$")
+
+    /**
+     * Requests to Navidrome's own (non-Subsonic) API: signing in, reading one song's details to
+     * learn where its file really is, and the server's list of libraries. The only changes: one
+     * new account right after you confirm it, and giving that new account its libraries. An
+     * account that's already there is never changed or deleted.
+     */
+    fun checkNavidromeNative(httpMethod: String, path: String, now: Long = System.currentTimeMillis()) {
         val clean = "/" + path.substringBefore('?').trim('/')
         val m = httpMethod.uppercase()
-        val ok = (m == "POST" && clean.endsWith("/auth/login")) ||
-            (m == "GET" && Regex(".*/api/song/[A-Za-z0-9_-]+$").matches(clean))
+        val bad = clean.split('/').any { it == ".." || it == "." }
+        val ok = !bad && when {
+            m == "POST" && clean.endsWith("/auth/login") -> true
+            m == "GET" && songPath.matches(clean) -> true
+            m == "GET" && clean.endsWith("/api/library") -> true
+            m == "POST" && clean.endsWith("/api/user") -> {
+                // Used up either way: one confirmation, one new account.
+                val until = accountCreateUntil
+                accountCreateUntil = 0L
+                if (now > until) {
+                    throw BlockedRequestException("$m $clean", "Creating an account needs you to confirm it in the app first, so it was never sent.")
+                }
+                true
+            }
+            m == "PUT" && userLibraryPath.matches(clean) -> {
+                val id = userLibraryPath.find(clean)!!.groupValues[1]
+                val until = synchronized(libraryGrants) { libraryGrants.remove(id) }
+                until != null && now <= until
+            }
+            else -> false
+        }
         if (!ok) throw BlockedRequestException("$m $clean", "Navidrome request \"$m $clean\" isn't allowed, so it was never sent.")
     }
 

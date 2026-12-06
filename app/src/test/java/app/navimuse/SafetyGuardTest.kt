@@ -70,6 +70,36 @@ class SafetyGuardTest {
         assertTrue(nativeBlocked("POST", "/api/playlist"))
     }
 
+    @Test
+    fun anAccountIsOnlyCreatedRightAfterYouConfirm() {
+        SafetyGuard.withdrawAccountCreate()
+        assertFalse(nativeBlocked("GET", "/api/library"))
+        assertTrue("no confirmation", nativeBlocked("POST", "/api/user"))
+        SafetyGuard.permitAccountCreate()
+        assertFalse(nativeBlocked("POST", "/navidrome/api/user"))
+        assertTrue("one confirmation, one account", nativeBlocked("POST", "/api/user"))
+        SafetyGuard.permitAccountCreate(now = 0L)
+        assertTrue("confirmed too long ago", nativeBlocked("POST", "/api/user"))
+    }
+
+    @Test
+    fun onlyTheNewAccountIsGivenItsLibraries() {
+        SafetyGuard.withdrawAccountCreate()
+        assertTrue(nativeBlocked("PUT", "/api/user/abc/library"))
+        SafetyGuard.permitLibraryGrant("abc")
+        assertTrue("another account's libraries never change", nativeBlocked("PUT", "/api/user/someone/library"))
+        assertFalse(nativeBlocked("PUT", "/api/user/abc/library"))
+        assertTrue("once", nativeBlocked("PUT", "/api/user/abc/library"))
+        SafetyGuard.permitLibraryGrant("abc")
+        assertTrue(nativeBlocked("PUT", "/api/user/abc"))
+        assertTrue(nativeBlocked("DELETE", "/api/user/abc"))
+        assertTrue(nativeBlocked("GET", "/api/user/abc"))
+        assertTrue(nativeBlocked("PUT", "/api/user/../user/abc/library"))
+        assertTrue(nativeBlocked("POST", "/api/library"))
+        assertTrue(nativeBlocked("DELETE", "/api/library/1"))
+        SafetyGuard.withdrawAccountCreate()
+    }
+
     private fun moveBlocked(from: String, to: String) = try {
         SafetyGuard.checkMove(from, to)
         false
