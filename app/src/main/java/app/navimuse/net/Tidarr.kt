@@ -162,6 +162,10 @@ object TidalMatch {
         return albums.any { a -> plain(a.name) == title && sameArtist(album.artists, a.artist) }
     }
 
+    /** [albums] that aren't in [library] (so downloading them can't make duplicates). */
+    fun missing(albums: List<TidalAlbum>, library: List<Album>): List<TidalAlbum> =
+        albums.filterNot { inLibrary(it, library) }.distinctBy { plain(it.title) }
+
     /** True when there's no artist to compare, or one of [names] is in [artist] (or it's in one). */
     private fun sameArtist(names: List<String>, artist: String): Boolean {
         val theirs = plain(artist)

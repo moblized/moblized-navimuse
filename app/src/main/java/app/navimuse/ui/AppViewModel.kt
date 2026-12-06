@@ -43,6 +43,7 @@ import app.navimuse.net.TidarrClient
 import app.navimuse.net.TidarrItem
 import app.navimuse.net.TidarrLogin
 import app.navimuse.net.TidarrStatus
+import app.navimuse.net.TidalMatch
 import app.navimuse.ui.components.LoadCache
 import app.navimuse.data.Settings
 import app.navimuse.downloads.Downloads
@@ -826,6 +827,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** TIDAL's songs, albums and artists for [query]; null when no TIDAL app is set up. */
     suspend fun searchTidal(query: String): TidalSearch? = tidalBrowser()?.search(query)
 
+    /**
+     * Every album in your library by the artist called [name] (all of their albums, not only what
+     * a search turns up), to tell which of their TIDAL albums you have already.
+     */
+    suspend fun libraryAlbumsBy(name: String): List<Album> {
+        val found = api().search(name)
+        val artists = found.artists.filter { TidalMatch.plain(it.name) == TidalMatch.plain(name) }
+        val theirs = artists.flatMap { api().artist(it.id).albums }
+        return (theirs + found.albums).distinctBy { it.id }
+    }
+
     /** An artist's albums on TIDAL, newest first. */
     suspend fun tidalArtistAlbums(id: String, name: String): List<TidalAlbum> =
         (tidalBrowser() ?: throw IllegalStateException("Add your TIDAL app in Settings → TIDAL first.")).artistAlbums(id, name)
@@ -843,6 +855,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val login = app.tidarrLogin.value
         if (login == null) {
             say("Add your Tidarr in Settings → Tidarr first.")
+            return
+        }
+        // Sent already: not twice.
+        if (_tidarrDownloads.value[item.id].let { it != null && it != TidarrStatus.FAILED }) {
+            say("${item.title} is in Tidarr already")
             return
         }
         tidarrTitles[item.id] = item.title

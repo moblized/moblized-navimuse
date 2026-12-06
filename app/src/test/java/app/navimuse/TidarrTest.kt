@@ -120,4 +120,20 @@ class TidarrTest {
         )
         assertNull(TidalParse.errorDetail("Bad Request"))
     }
+
+    @Test
+    fun onlyAlbumsYouDontHaveAreOffered() {
+        val library = listOf(
+            Album("l1", "Sturmfahrt", "Eisbrecher", null, null, 12, 2400, 2017, null, false),
+            Album("l2", "Eiszeit (Deluxe)", "Eisbrecher", null, null, 12, 2400, 2010, null, false),
+        )
+        val tidal = listOf(
+            TidalAlbum("1", "Sturmfahrt", listOf("Eisbrecher")),
+            TidalAlbum("2", "Eiszeit", listOf("Eisbrecher")),
+            TidalAlbum("3", "Liebe Macht Monster", listOf("Eisbrecher")),
+            // The clean version of the same release: one of them is enough.
+            TidalAlbum("4", "Liebe Macht Monster", listOf("Eisbrecher")),
+        )
+        assertEquals(listOf("3"), TidalMatch.missing(tidal, library).map { it.id })
+    }
 }
