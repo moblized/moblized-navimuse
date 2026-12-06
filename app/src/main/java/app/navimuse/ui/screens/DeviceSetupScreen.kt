@@ -58,21 +58,7 @@ fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
     val code = remember(withLogin, showing, login, audioMuse, tidal, tidarr, share) { if (showing) vm.setupCode(withLogin) else null }
 
     // While the code (passwords and all) is up: no screenshots, and bright enough to scan.
-    val activity = LocalContext.current.findActivity()
-    DisposableEffect(showing) {
-        val window = activity?.window
-        val before = window?.attributes?.screenBrightness
-        if (showing && window != null) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            window.attributes = window.attributes.apply { screenBrightness = 1f }
-        }
-        onDispose {
-            if (showing && window != null) {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                window.attributes = window.attributes.apply { screenBrightness = before ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
-            }
-        }
-    }
+    SecretCodeShowing(showing)
 
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar("Set up another device", solid = true, onBack = onBack)
@@ -156,6 +142,26 @@ private fun Included(label: String, yes: Boolean) {
             style = MaterialTheme.typography.bodyMedium,
             color = if (yes) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** While [showing] a code with passwords in it: no screenshots, and the screen bright enough to scan. */
+@Composable
+internal fun SecretCodeShowing(showing: Boolean) {
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(showing) {
+        val window = activity?.window
+        val before = window?.attributes?.screenBrightness
+        if (showing && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            window.attributes = window.attributes.apply { screenBrightness = 1f }
+        }
+        onDispose {
+            if (showing && window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                window.attributes = window.attributes.apply { screenBrightness = before ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+            }
+        }
     }
 }
 

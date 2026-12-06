@@ -12,9 +12,10 @@ import org.json.JSONObject
 import java.io.IOException
 
 /**
- * Navidrome's own API (the one its web UI uses), for the one thing the Subsonic API won't say:
- * where a song's file really is. Signs in with your Navidrome login and only reads songs; every
- * request is checked by SafetyGuard.checkNavidromeNative before it's sent.
+ * Navidrome's own API (the one its web UI uses), for what the Subsonic API can't do: say where a
+ * song's file really is, and (for an admin) create an account. Signs in with your Navidrome login;
+ * every request is checked by SafetyGuard.checkNavidromeNative before it's sent, so it can never
+ * change or delete an account or a song.
  */
 class NavidromeNative(private val http: OkHttpClient, private val login: ServerLogin) {
     /**
@@ -104,8 +105,71 @@ class NavidromeNative(private val http: OkHttpClient, private val login: ServerL
         parseSongFile(JSONObject(body))
     }
 
+    /** The account was made, but something after it (giving it its libraries) wasn't. */
+    class PartlyMadeException(message: String) : IOException(message)
+
+    /** A refused request, with Navidrome's HTTP code. */
+    class RefusedException(val code: Int, message: String) : IOException(message)
+
+    /** Sends a request, signing in again once if the sign-in ran out (only when [retry]). */
+    private fun call(method: String, path: String, body: JSONObject? = null, retry: Boolean = true): String {
+        if (token == null) signIn()
+        val payload = body?.toString()?.toRequestBody(JSON)
+        var (code, text) = send(method, path, payload)
+        if (code == 401 && retry) {
+            signIn()
+            val again = send(method, path, payload)
+            code = again.first
+            text = again.second
+        }
+        when {
+            code == 401 -> throw RefusedException(code, "Navidrome didn't accept your login for its own API.")
+            code == 403 -> throw RefusedException(code, "Only a Navidrome admin can do that. Sign in to NaviMuse as the admin first.")
+            code !in 200..299 -> throw RefusedException(code, NavidromeApi.problem(text) ?: "Navidrome answered HTTP $code.")
+        }
+        return text
+    }
+
+    /** The server's music libraries (an admin's question). */
+    suspend fun libraries(): List<NavidromeLibrary> = withContext(Dispatchers.IO) {
+        NavidromeApi.libraries(call("GET", "/api/library"))
+    }
+
+    /**
+     * Creates [account] and gives it [libraryIds] (every library when empty), as an admin; returns
+     * its id. SafetyGuard sends it only right after you confirm it in the app
+     * (SafetyGuard.permitAccountCreate). An admin account gets every library on its own.
+     */
+    suspend fun createAccount(account: NewAccount, libraryIds: List<Int> = emptyList()): String = withContext(Dispatchers.IO) {
+        NavidromeApi.check(account)?.let { throw IOException(it) }
+        signIn() // fresh, so the one-time create is never spent on a sign-in that ran out
+        if (!isAdmin) throw IOException("Only a Navidrome admin can create accounts. Sign in to NaviMuse as the admin first.")
+        val ids = if (account.isAdmin) emptyList() else libraryIds.ifEmpty {
+            runCatching { NavidromeApi.libraries(call("GET", "/api/library")) }.getOrDefault(emptyList()).map { it.id }
+        }
+        val created = call("POST", "/api/user", NavidromeApi.newUser(account, ids), retry = false)
+        val id = NavidromeApi.id(created) ?: throw IOException("Navidrome didn't say whether the account was made.")
+        if (ids.isNotEmpty()) {
+            SafetyGuard.permitLibraryGrant(id)
+            try {
+                call("PUT", "/api/user/$id/library", NavidromeApi.libraryIds(ids), retry = false)
+            } catch (e: Exception) {
+                // A server from before several libraries has no such thing: every account has the one.
+                val code = (e as? RefusedException)?.code
+                if (code != 404 && code != 405) {
+                    throw PartlyMadeException(
+                        "The account was made, but giving it your music didn't work (${e.message}). " +
+                            "In Navidrome, open Users → ${account.userName.trim()} and tick its libraries.",
+                    )
+                }
+            }
+        }
+        id
+    }
+
     companion object {
         private const val MAX_REDIRECTS = 5
+        private val JSON = "application/json".toMediaType()
 
         fun parseSongFile(o: JSONObject): SongFile {
             val path = o.optString("path").takeIf { it.isNotBlank() && it != "null" }

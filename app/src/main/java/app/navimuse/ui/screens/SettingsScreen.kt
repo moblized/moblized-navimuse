@@ -18,6 +18,7 @@ import app.navimuse.ui.components.rememberQrScanner
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ContentCopy
@@ -238,6 +239,19 @@ private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store
         leadingContent = { Icon(Icons.Filled.PersonAdd, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         modifier = Modifier.clickable { vm.addAccount() },
     )
+    // Admins can make accounts for other people (asked once per account).
+    val canCreate by vm.canCreateAccounts.collectAsState()
+    var creating by remember { mutableStateOf(false) }
+    LaunchedEffect(login) { vm.checkAdmin() }
+    if (canCreate == true) {
+        ListItem(
+            headlineContent = { Text("Create an account") },
+            supportingContent = { Text("Make a Navidrome account for someone else (you're an admin)") },
+            leadingContent = { Icon(Icons.Filled.GroupAdd, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            modifier = Modifier.clickable { creating = true },
+        )
+    }
+    if (creating) CreateAccountDialog(vm) { creating = false }
 
     Group("Other devices")
     LinkRow(

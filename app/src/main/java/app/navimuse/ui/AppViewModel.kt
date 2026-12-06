@@ -27,7 +27,10 @@ import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
 import app.navimuse.data.WantedSong
 import app.navimuse.net.MusicShare
+import app.navimuse.net.NavidromeApi
+import app.navimuse.net.NavidromeLibrary
 import app.navimuse.net.NavidromeNative
+import app.navimuse.net.NewAccount
 import app.navimuse.net.ShareLogin
 import app.navimuse.net.TidalClient
 import app.navimuse.net.TrashItem
@@ -369,6 +372,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             refreshDailyMixes(retry = true)
             say("Signed in as ${login.value?.username}")
         }
+    }
+
+    // --- creating accounts (admin) ------------------------------------------------------------
+
+    private val _canCreateAccounts = MutableStateFlow<Boolean?>(null)
+
+    /** Whether the account in use is a Navidrome admin, so can create accounts (null: not known yet). */
+    val canCreateAccounts: StateFlow<Boolean?> = _canCreateAccounts.asStateFlow()
+
+    @Volatile private var adminCheckedFor: String? = null
+
+    /** Asks Navidrome whether the account in use is an admin (once per account). */
+    fun checkAdmin() {
+        val l = login.value ?: run { _canCreateAccounts.value = false; return }
+        val key = accountKey()
+        if (adminCheckedFor == key && _canCreateAccounts.value != null) return
+        adminCheckedFor = key
+        _canCreateAccounts.value = null
+        viewModelScope.launch {
+            val admin = runCatching { NavidromeNative(app.http, l).admin() }.getOrDefault(false)
+            if (accountKey() == key) _canCreateAccounts.value = admin else adminCheckedFor = null
+        }
+    }
+
+    /** Your Navidrome's music libraries (empty when it can't say). */
+    suspend fun navidromeLibraries(): List<NavidromeLibrary> {
+        val l = login.value ?: return emptyList()
+        return runCatching { NavidromeNative(app.http, l).libraries() }.getOrDefault(emptyList())
+    }
+
+    /** What creating an account did: [error], or made; [made] can also be true with an error about its libraries. */
+    data class CreateResult(val made: Boolean, val error: String? = null)
+
+    /**
+     * Creates [account] on your Navidrome, as the admin, with [libraryIds] (every library when
+     * empty). With [keepHere] it's also saved on this phone, to switch to in Settings.
+     */
+    suspend fun createAccount(account: NewAccount, libraryIds: List<Int>, keepHere: Boolean): CreateResult {
+        val l = login.value ?: return CreateResult(false, "Sign in first.")
+        NavidromeApi.check(account)?.let { return CreateResult(false, it) }
+        // The one place an account create is let through, right after you tap Create.
+        SafetyGuard.permitAccountCreate()
+        val outcome = runCatching { NavidromeNative(app.http, l).createAccount(account, libraryIds) }
+        SafetyGuard.withdrawAccountCreate()
+        val error = outcome.exceptionOrNull()
+        val made = error == null || error is NavidromeNative.PartlyMadeException
+        if (made && keepHere) app.keepAccount(Store.Account(l.baseUrl, account.userName.trim(), account.password))
+        return CreateResult(made, error?.let { friendly(it) })
+    }
+
+    /**
+     * A setup code that signs another phone in as the account you just made: the server, its
+     * login and your settings. None of your other logins (AudioMuse-AI, TIDAL, Tidarr, NAS).
+     */
+    fun newAccountCode(userName: String, password: String): String {
+        val l = login.value
+        return DeviceSetup.encode(
+            DeviceSetup.Setup(
+                server = l?.let { DeviceSetup.Server(it.baseUrl, userName.trim(), password) },
+                settings = DeviceSetup.settingsJson(settings.value),
+            ),
+        )
     }
 
     /** Tests and saves the optional AudioMuse-AI connection. Returns an error message, or null. */
