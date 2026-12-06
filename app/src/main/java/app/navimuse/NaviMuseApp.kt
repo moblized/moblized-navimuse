@@ -137,7 +137,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         // Songs deleted away from home: keep checking (on Wi-Fi) until they're in the Trash.
         app.navimuse.data.TrashQueue.init(this)
         app.navimuse.data.ImportFillIns.init(this)
-        app.navimuse.mixes.DailyMixes.init(this)
+        app.navimuse.mixes.DailyMixes.init(this, store.server()?.let { "${it.username}@${it.baseUrl}" })
         // Songs marked because they wouldn't play (NaviMuse no longer looks for those): only the
         // ones you deleted stay hidden.
         app.navimuse.data.GhostSongs.forgetFound()
@@ -176,7 +176,8 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         store.saveServer(baseUrl, username, password)
         // Pages kept from another server (or sign-in) mustn't show.
         app.navimuse.ui.components.LoadCache.clear()
-        app.navimuse.mixes.DailyMixes.clear()
+        // This account's own Daily Mixes (as they were, if it's been signed in today).
+        app.navimuse.mixes.DailyMixes.use("$username@$baseUrl")
         _login.value = store.server()
         _accounts.value = store.accounts()
     }
@@ -202,7 +203,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         player.stopAndClear()
         store.clearServer()
         app.navimuse.ui.components.LoadCache.clear()
-        app.navimuse.mixes.DailyMixes.clear()
+        app.navimuse.mixes.DailyMixes.use(null)
         _login.value = null
         _serverInfo.value = null
     }
@@ -215,6 +216,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         store.removeAccount(account.key)
         val rest = store.accounts().filterNot { it.key == account.key }
         val inUse = _login.value?.let { it.username == account.username && it.baseUrl == account.baseUrl } == true
+        app.navimuse.mixes.DailyMixes.forget(account.key)
         when {
             !inUse -> _accounts.value = rest
             rest.isNotEmpty() -> switchAccount(rest.first())
@@ -229,8 +231,11 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         Dolby.clear()
         store.clearServer()
         app.navimuse.ui.components.LoadCache.clear()
-        app.navimuse.mixes.DailyMixes.clear()
-        _login.value?.let { store.removeAccount("${it.username}@${it.baseUrl}") }
+        _login.value?.let {
+            store.removeAccount("${it.username}@${it.baseUrl}")
+            app.navimuse.mixes.DailyMixes.forget("${it.username}@${it.baseUrl}")
+        }
+        app.navimuse.mixes.DailyMixes.use(null)
         _login.value = null
         _serverInfo.value = null
         _accounts.value = store.accounts()

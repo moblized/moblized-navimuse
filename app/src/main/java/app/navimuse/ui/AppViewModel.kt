@@ -349,6 +349,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         synchronized(this) { starredCall = null }
         refreshServerInfo()
         player.connect()
+        dailyMixFailedAt = 0L
+        refreshDailyMixes(retry = true)
         say("Signed in as ${account.username}")
     }
 
@@ -363,6 +365,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             synchronized(this) { starredCall = null }
             refreshServerInfo()
             player.connect()
+            dailyMixFailedAt = 0L
+            refreshDailyMixes(retry = true)
             say("Signed in as ${login.value?.username}")
         }
     }
@@ -517,6 +521,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!retry && System.currentTimeMillis() - dailyMixFailedAt < DAILY_MIX_RETRY_MS) return
         makingDailyMixes = true
         _dailyMixError.value = null
+        val forAccount = DailyMixes.account
         viewModelScope.launch {
             try {
                 if (!retry && DailyMixes.day.value != null) delay(DAILY_MIX_WAIT_MS)
@@ -531,6 +536,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 makingDailyMixes = false
             }
+            // Another account was switched to meanwhile: its mixes now.
+            if (DailyMixes.account != forAccount && login.value != null) refreshDailyMixes(retry = true)
         }
     }
 

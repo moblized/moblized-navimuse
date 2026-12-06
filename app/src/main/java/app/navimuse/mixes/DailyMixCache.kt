@@ -36,6 +36,9 @@ import kotlinx.coroutines.withContext
 object DailyMixCache {
     private val running = AtomicBoolean(false)
 
+    /** Each account's mixes are their own: done for one isn't done for another. */
+    private fun doneKey(day: DailyMixes.Day) = "${DailyMixes.account}|${day.date}"
+
     /** The day whose mixes are all cached (as much as fits), so there's nothing to do until tomorrow. */
     @Volatile private var doneFor: String? = null
 
@@ -51,7 +54,7 @@ object DailyMixCache {
 
     /** Caches [day]'s mixes in the background (it keeps going if you leave the app). */
     fun start(app: NaviMuseApp, day: DailyMixes.Day) {
-        if (doneFor == day.date || running.get() || !allowed(app)) return
+        if (doneFor == doneKey(day) || running.get() || !allowed(app)) return
         scope.launch { cache(app, day) }
     }
 
@@ -95,7 +98,7 @@ object DailyMixCache {
             val ok = runCatching { CacheWriter(Streaming.streamCache(app).createDataSource(), spec, null, null).cache() }.isSuccess
             if (ok) cached++ else finished = false
         }
-        if (finished) doneFor = day.date
+        if (finished) doneFor = doneKey(day)
         return cached
     }
 }

@@ -31,7 +31,8 @@ import org.json.JSONObject
 /**
  * Daily Mixes: one mix from each of a few albums you play a lot (one per artist), made once a day
  * and kept on the phone, so they open at once, stay the same all day and still open offline. A mix
- * made from an album's page is kept for the day too. The next day brings new ones.
+ * made from an album's page is kept for the day too. The next day brings new ones. Each account
+ * has its own, kept apart: switching back to one shows the same mixes as before.
  *
  * [DailyMixCache] keeps their songs in the phone's cache.
  */
@@ -51,7 +52,15 @@ object DailyMixes {
             home.firstOrNull { it.album.id == albumId } ?: others.firstOrNull { it.album.id == albumId }
     }
 
-    private var file: File? = null
+    private var dir: File? = null
+
+    /** The signed-in account's file, or null when no one is. */
+    @Volatile private var file: File? = null
+
+    /** Whose mixes these are ("user@server"; "" when no one is signed in). */
+    @Volatile var account: String = ""
+        private set
+
     private val lock = Mutex()
 
     /** Reads and writes the file, one at a time, off the main thread. */
@@ -66,15 +75,47 @@ object DailyMixes {
     /** The latest mixes made (today's, or older ones until today's are made). */
     val day: StateFlow<Day?> = _day.asStateFlow()
 
-    fun init(context: Context) {
-        if (file != null) return
-        val f = File(context.applicationContext.filesDir, "daily-mixes.json")
+    fun init(context: Context, account: String?) = initIn(context.applicationContext.filesDir, account)
+
+    fun initIn(dir: File, account: String?) {
+        if (this.dir != null) return
+        this.dir = dir
+        // From before each account had its own: the signed-in one's.
+        val old = File(dir, "daily-mixes.json")
+        if (account != null && old.exists()) runCatching { old.renameTo(fileFor(account)) }
+        use(account)
+    }
+
+    /** Shows [account]'s mixes (kept for it on the phone), or none when [account] is null. */
+    fun use(account: String?) {
+        val f = account?.let { fileFor(it) }
+        if (f != null && f == file) return
+        this.account = account.orEmpty()
         file = f
+        _day.value = null
+        if (f == null) return
         io.launch {
             val read = runCatching { if (f.exists()) fromJson(f.readText()) else null }.getOrNull()
-            // Unless mixes were made meanwhile.
-            if (read != null) _day.compareAndSet(null, read)
+            // Still this account's, and nothing made meanwhile.
+            if (read != null && file == f) _day.compareAndSet(null, read)
         }
+    }
+
+    /** Forgets [account]'s mixes (it was removed from the phone). */
+    fun forget(account: String) {
+        val f = fileFor(account) ?: return
+        if (f == file) use(null)
+        io.launch { runCatching { f.delete() } }
+    }
+
+    /** Waits for the file work so far (for tests). */
+    suspend fun settle() = io.launch { }.join()
+
+    private fun fileFor(account: String): File? {
+        val d = dir ?: return null
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray())
+            .take(8).joinToString("") { "%02x".format(it) }
+        return File(d, "daily-mixes-$hash.json")
     }
 
     fun dateOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -90,6 +131,7 @@ object DailyMixes {
 
     /** Keeps a mix made, or made again, from [saved]'s album for the rest of the day. */
     fun keep(saved: Saved) {
+        if (file == null) return
         val d = _day.value ?: Day(today(), emptyList())
         save(put(d, saved))
     }
@@ -102,19 +144,18 @@ object DailyMixes {
             day.copy(others = (day.others.filterNot { it.album.id == saved.album.id } + saved).takeLast(OTHERS))
         }
 
-    /** Forgets every mix (signing out, or another server). */
-    fun clear() {
-        _day.value = null
-        val f = file ?: return
-        io.launch { runCatching { f.delete() } }
-    }
+
 
     /**
      * Makes today's mixes, unless they're made already (or [force]). Returns the day's mixes, or
      * null when there's nothing to show yet. Errors (no connection) are thrown; the older mixes stay.
      */
     suspend fun refresh(api: SubsonicClient, size: Int, force: Boolean = false): Day? = lock.withLock {
+        // An account just switched to: its kept mixes first, so they aren't made again over them.
+        settle()
         if (!force && madeToday()) return _day.value
+        // Made for whoever is signed in now; if that changes meanwhile, they aren't kept.
+        val forFile = file ?: return null
         val frequent = api.albumList(AlbumListType.FREQUENT, 30)
         val random = if (frequent.distinctBy(::artistOf).size < COUNT) api.albumList(AlbumListType.RANDOM, 30) else emptyList()
         val albums = pickAlbums(frequent, random)
@@ -124,6 +165,7 @@ object DailyMixes {
             albums.map { a -> async { turns.withPermit { runCatching { make(api, a, size) }.getOrNull() } } }.awaitAll()
         }.filterNotNull()
         if (made.isEmpty()) throw IllegalStateException("Couldn't make today's Daily Mixes.")
+        if (file != forFile) return null
         val before = _day.value
         val d = Day(today(), made, before?.takeIf { it.date == today() }?.others.orEmpty())
         save(d)
@@ -169,8 +211,8 @@ object DailyMixes {
     }
 
     private fun save(d: Day) {
-        _day.value = d
         val f = file ?: return
+        _day.value = d
         io.launch { runCatching { f.writeText(toJson(d)) } }
     }
 
