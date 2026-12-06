@@ -385,6 +385,13 @@ fun AppRoot(vm: AppViewModel) {
                 },
             )
         }
+        val shared by vm.openImport.collectAsStateWithLifecycle()
+        LaunchedEffect(shared) {
+            shared?.let { key ->
+                vm.importOpened()
+                actions.navigate(Route.ImportPage(key))
+            }
+        }
         if (importing) {
             ImportPlaylistDialog(
                 hasTidal = tidalLogin != null,

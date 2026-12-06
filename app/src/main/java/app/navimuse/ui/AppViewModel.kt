@@ -1107,6 +1107,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return key
     }
 
+    private val _openImport = MutableStateFlow<String?>(null)
+
+    /** An import to open (a TIDAL link shared to the app), by its key; cleared once it's open. */
+    val openImport: StateFlow<String?> = _openImport.asStateFlow()
+
+    /** A TIDAL link shared to the app (from TIDAL's Share): opens the import of its songs. */
+    fun importShared(link: String) {
+        _openImport.value = stageImport(ImportSource.Tidal(link))
+    }
+
+    fun importOpened() {
+        _openImport.value = null
+    }
+
     /**
      * Reads the songs [key]'s source lists and finds each one in your library, reporting as it
      * goes. Nothing is saved: the import page saves the songs found as a new playlist when asked.
@@ -1118,9 +1132,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             is ImportSource.Tidal -> {
                 val login = app.tidalLogin.value
                     ?: throw IllegalStateException("To read TIDAL links, add your TIDAL Client ID and secret in Settings → TIDAL. Or paste the songs as a list instead.")
-                val id = TidalLinks.playlistId(source.link) ?: throw IllegalStateException("That isn't a TIDAL playlist link.")
+                val link = TidalLinks.parse(source.link)
+                    ?: throw IllegalStateException("That isn't a TIDAL link the app can read: a playlist, mix, album, song or artist.")
                 val tidal = TidalClient(app.http, login, onWait = { s -> withContext(Dispatchers.Main) { onWait(s) } })
-                val playlist = tidal.playlist(id)
+                val playlist = tidal.read(link)
                 playlist.name to playlist.tracks.map { WantedSong(it.title, it.artists, it.durationSec, tidalId = it.id) }
             }
             is ImportSource.SongList -> source.name to SongLists.parse(source.text)
@@ -1352,7 +1367,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Imports a theme from a Symfonium Styles page link or a direct link to a theme file. */
     fun importThemeFromLink(link: String) {
         val url = CustomThemes.downloadUrl(link) ?: run {
-            say("That isn't a link to a theme.")
+            say("NaviMuse opens TIDAL links (playlists, mixes, albums, songs, artists) and theme links. That's neither.")
             return
         }
         action("Downloading theme…") {

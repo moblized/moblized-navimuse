@@ -65,6 +65,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/json" />
             </intent-filter>
+            <!-- A link shared from TIDAL (playlist, mix, album, song, artist) opens Import; a theme link installs it. -->
+            <intent-filter android:label="Import into NaviMuse">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Two home-screen entries for the same screen: AppIcon turns on the dark one in dark mode. -->

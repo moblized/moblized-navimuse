@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 when {
                     stream != null -> vm.importTheme(stream)
+                    // A playlist, mix, album, song or artist shared from TIDAL: import its songs.
+                    text != null && app.navimuse.net.TidalLinks.parse(text) != null -> vm.importShared(text)
                     text != null -> vm.importThemeFromLink(text)
                 }
             }
