@@ -178,6 +178,48 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         app.navimuse.ui.components.LoadCache.clear()
         app.navimuse.mixes.DailyMixes.clear()
         _login.value = store.server()
+        _accounts.value = store.accounts()
+    }
+
+    private val _accounts by lazy { MutableStateFlow(store.accounts()) }
+
+    /** Every Navidrome account signed in to on this phone. */
+    val accounts: StateFlow<List<app.navimuse.data.Store.Account>> by lazy { _accounts.asStateFlow() }
+
+    /**
+     * Uses another saved account: playback stops (plays count for whoever is signed in), and
+     * what's shown and Daily Mixes are made again for it. Downloads stay: same music.
+     */
+    fun switchAccount(account: app.navimuse.data.Store.Account) {
+        player.stopAndClear()
+        Dolby.clear()
+        saveLogin(account.baseUrl, account.username, account.password)
+        _serverInfo.value = null
+    }
+
+    /** Signs out to add another account; the saved ones (and downloads) stay. */
+    fun addAccount() {
+        player.stopAndClear()
+        store.clearServer()
+        app.navimuse.ui.components.LoadCache.clear()
+        app.navimuse.mixes.DailyMixes.clear()
+        _login.value = null
+        _serverInfo.value = null
+    }
+
+    /**
+     * Removes [account] from this phone. If it's the one in use, another saved one takes over;
+     * with none left it's a full log out (downloads go too).
+     */
+    fun removeAccount(account: app.navimuse.data.Store.Account) {
+        store.removeAccount(account.key)
+        val rest = store.accounts().filterNot { it.key == account.key }
+        val inUse = _login.value?.let { it.username == account.username && it.baseUrl == account.baseUrl } == true
+        when {
+            !inUse -> _accounts.value = rest
+            rest.isNotEmpty() -> switchAccount(rest.first())
+            else -> logout()
+        }
     }
 
     fun logout() {
@@ -188,8 +230,10 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         store.clearServer()
         app.navimuse.ui.components.LoadCache.clear()
         app.navimuse.mixes.DailyMixes.clear()
+        _login.value?.let { store.removeAccount("${it.username}@${it.baseUrl}") }
         _login.value = null
         _serverInfo.value = null
+        _accounts.value = store.accounts()
     }
 
     fun saveAudioMuse(login: AudioMuseLogin?) {

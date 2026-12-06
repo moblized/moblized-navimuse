@@ -1,0 +1,164 @@
+package app.navimuse.data
+
+import app.navimuse.net.AudioMuseLogin
+import app.navimuse.net.ShareLogin
+import app.navimuse.net.TidalLogin
+import app.navimuse.net.TidarrLogin
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.zip.Deflater
+import java.util.zip.Inflater
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Everything NaviMuse is set up with, packed into one code (shown as a QR code) so another device
+ * can be set up by scanning it: the Navidrome login, AudioMuse-AI, TIDAL, Tidarr, the NAS Trash
+ * folder and the settings. Passwords are in it, so it's only shown on request and kept off
+ * screenshots. A custom theme and an icon pack are per device and stay behind.
+ */
+object DeviceSetup {
+    const val PREFIX = "navimuse-setup:1:"
+
+    /** The Navidrome server, and the login for it unless it was left out ([username] blank). */
+    data class Server(val url: String, val username: String, val password: String) {
+        val hasLogin: Boolean get() = username.isNotBlank()
+    }
+
+    data class Setup(
+        val server: Server? = null,
+        val audioMuse: AudioMuseLogin? = null,
+        val tidal: TidalLogin? = null,
+        val tidarr: TidarrLogin? = null,
+        val share: ShareLogin? = null,
+        val settings: JSONObject? = null,
+    )
+
+    /** [setup] as a code: "navimuse-setup:1:" and the compressed JSON, URL-safe base64. */
+    fun encode(setup: Setup): String {
+        val json = JSONObject().put("v", 1)
+        setup.server?.let { json.put("server", JSONObject().put("url", it.url).put("user", it.username).put("pass", it.password)) }
+        setup.audioMuse?.let { json.put("audioMuse", JSONObject().put("url", it.baseUrl).put("token", it.token).put("server", it.serverName)) }
+        setup.tidal?.let { json.put("tidal", JSONObject().put("id", it.clientId).put("secret", it.clientSecret)) }
+        setup.tidarr?.let { json.put("tidarr", JSONObject().put("url", it.baseUrl).put("key", it.apiKey)) }
+        setup.share?.let {
+            json.put(
+                "share",
+                JSONObject().put("server", it.server).put("share", it.share).put("folder", it.folder)
+                    .put("user", it.username).put("pass", it.password),
+            )
+        }
+        setup.settings?.let { json.put("settings", it) }
+        return PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(deflate(json.toString().toByteArray()))
+    }
+
+    /** The setup in [text] (a scanned code, or text with one in it), or null if there's none. */
+    fun decode(text: String): Setup? {
+        val start = text.indexOf(PREFIX).takeIf { it >= 0 } ?: return null
+        val body = text.substring(start + PREFIX.length).trim().takeWhile { !it.isWhitespace() }
+        val json = runCatching {
+            JSONObject(String(inflate(Base64.getUrlDecoder().decode(body))))
+        }.getOrNull() ?: return null
+        fun JSONObject.str(name: String) = optString(name).takeIf { it != "null" }.orEmpty()
+        return Setup(
+            server = json.optJSONObject("server")?.let { o ->
+                // Without a username: just the address (the other device signs in with its own account).
+                Server(o.str("url"), o.str("user"), o.str("pass")).takeIf { it.url.isNotBlank() }
+            },
+            audioMuse = json.optJSONObject("audioMuse")?.let { o ->
+                AudioMuseLogin(o.str("url"), o.str("token"), o.str("server")).takeIf { it.baseUrl.isNotBlank() }
+            },
+            tidal = json.optJSONObject("tidal")?.let { o -> TidalLogin(o.str("id"), o.str("secret")).takeIf { it.clientId.isNotBlank() } },
+            tidarr = json.optJSONObject("tidarr")?.let { o -> TidarrLogin(o.str("url"), o.str("key")).takeIf { it.baseUrl.isNotBlank() } },
+            share = json.optJSONObject("share")?.let { o ->
+                ShareLogin(o.str("server"), o.str("share"), o.str("folder"), o.str("user"), o.str("pass")).takeIf { it.server.isNotBlank() }
+            },
+            settings = json.optJSONObject("settings"),
+        )
+    }
+
+    /** [s] as JSON, for the code: everything but the custom theme and icon pack (they're per device). */
+    fun settingsJson(s: Settings): JSONObject = JSONObject()
+        .put("theme", s.theme.name)
+        .put("wifiQuality", s.wifiQuality.name)
+        .put("mobileQuality", s.mobileQuality.name)
+        .put("scrobble", s.scrobble)
+        .put("mixSize", s.mixSize)
+        .put("autoRadio", s.autoRadio)
+        .put("trashAutoEmpty", s.trashAutoEmpty)
+        .put("downloadQuality", s.downloadQuality.name)
+        .put("downloadWifiOnly", s.downloadWifiOnly)
+        .put("autoDownloadFavourites", s.autoDownloadFavourites)
+        .put("autoDownloadPlaylists", JSONArray(s.autoDownloadPlaylists.toList()))
+        .put("autoUpdate", s.autoUpdate)
+        .put("dolbyOriginal", s.dolbyOriginal)
+        .put("detailsStyle", s.detailsStyle.name)
+        .put("look", s.look.toJson())
+        .put("autoCache", s.autoCache)
+        .put("cacheWholeSong", s.cacheWholeSong)
+        .put("cacheAhead", s.cacheAhead)
+        .put("cacheAheadMobile", s.cacheAheadMobile)
+        .put("cacheDailyMixes", s.cacheDailyMixes)
+        .put("cacheLimitMb", s.cacheLimitMb)
+
+    /** [base] with the settings in [o] put in (anything missing or unknown stays as it is). */
+    fun applySettings(o: JSONObject, base: Settings): Settings {
+        fun bool(name: String, d: Boolean) = if (o.has(name)) o.optBoolean(name, d) else d
+        fun int(name: String, d: Int) = if (o.has(name)) o.optInt(name, d) else d
+        return base.copy(
+            theme = enumOr(o.optString("theme"), base.theme),
+            wifiQuality = enumOr(o.optString("wifiQuality"), base.wifiQuality),
+            mobileQuality = enumOr(o.optString("mobileQuality"), base.mobileQuality),
+            scrobble = bool("scrobble", base.scrobble),
+            mixSize = int("mixSize", base.mixSize),
+            autoRadio = bool("autoRadio", base.autoRadio),
+            trashAutoEmpty = bool("trashAutoEmpty", base.trashAutoEmpty),
+            downloadQuality = enumOr(o.optString("downloadQuality"), base.downloadQuality),
+            downloadWifiOnly = bool("downloadWifiOnly", base.downloadWifiOnly),
+            autoDownloadFavourites = bool("autoDownloadFavourites", base.autoDownloadFavourites),
+            autoDownloadPlaylists = o.optJSONArray("autoDownloadPlaylists")
+                ?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet() }
+                ?: base.autoDownloadPlaylists,
+            autoUpdate = bool("autoUpdate", base.autoUpdate),
+            dolbyOriginal = bool("dolbyOriginal", base.dolbyOriginal),
+            detailsStyle = enumOr(o.optString("detailsStyle"), base.detailsStyle),
+            look = o.optString("look").takeIf { it.isNotBlank() && it != "null" }?.let { Look.fromJson(it) } ?: base.look,
+            autoCache = bool("autoCache", base.autoCache),
+            cacheWholeSong = bool("cacheWholeSong", base.cacheWholeSong),
+            cacheAhead = int("cacheAhead", base.cacheAhead),
+            cacheAheadMobile = bool("cacheAheadMobile", base.cacheAheadMobile),
+            cacheDailyMixes = bool("cacheDailyMixes", base.cacheDailyMixes),
+            cacheLimitMb = int("cacheLimitMb", base.cacheLimitMb),
+        )
+    }
+
+    private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
+        runCatching { enumValueOf<E>(name ?: "") }.getOrDefault(default)
+
+    private fun deflate(bytes: ByteArray): ByteArray {
+        val d = Deflater(Deflater.BEST_COMPRESSION)
+        d.setInput(bytes)
+        d.finish()
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+        d.end()
+        return out.toByteArray()
+    }
+
+    private fun inflate(bytes: ByteArray): ByteArray {
+        val i = Inflater()
+        i.setInput(bytes)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        while (!i.finished()) {
+            val n = i.inflate(buf)
+            if (n == 0 && (i.needsInput() || i.needsDictionary())) break
+            out.write(buf, 0, n)
+        }
+        i.end()
+        // Far bigger than any setup: not one.
+        require(out.size() < 256 * 1024)
+        return out.toByteArray()
+    }
+}

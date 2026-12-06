@@ -16,7 +16,9 @@ import app.navimuse.data.Mood
 import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
+import app.navimuse.data.DeviceSetup
 import app.navimuse.data.ImportFillIns
+import app.navimuse.data.Store
 import app.navimuse.mixes.DailyMixCache
 import app.navimuse.net.CoverPrefetch
 import app.navimuse.mixes.DailyMixes
@@ -272,6 +274,96 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logOut() {
         app.logout()
+    }
+
+    // --- another device ------------------------------------------------------------------------
+
+    /**
+     * This phone's setup as a code for another device: AudioMuse-AI, TIDAL, Tidarr, the NAS Trash
+     * folder, the settings and the server's address; with [withLogin], your Navidrome username and
+     * password too (else the other device signs in with its own account).
+     */
+    fun setupCode(withLogin: Boolean): String {
+        val l = login.value
+        return DeviceSetup.encode(
+            DeviceSetup.Setup(
+                server = l?.let { DeviceSetup.Server(it.baseUrl, if (withLogin) it.username else "", if (withLogin) it.password else "") },
+                audioMuse = app.audioMuseLogin.value,
+                tidal = app.tidalLogin.value,
+                tidarr = app.tidarrLogin.value,
+                share = app.shareLogin.value,
+                settings = DeviceSetup.settingsJson(settings.value),
+            ),
+        )
+    }
+
+    /** Uses a setup code scanned in Settings, and says how it went. */
+    fun useScannedSetup(text: String) {
+        viewModelScope.launch {
+            val r = useSetup(text)
+            say(
+                r.error ?: if (r.address != null) "Copied the setup from your other device (you stay signed in as you are)"
+                else "Copied the setup from your other device",
+            )
+        }
+    }
+
+    /** What using a setup code did: [error], or done, with [address] to sign in at when it had no login. */
+    data class SetupResult(val error: String? = null, val address: String? = null)
+
+    /**
+     * Sets this phone up from a code scanned off another device. The Navidrome login is tried
+     * first: if it doesn't work, nothing changes.
+     */
+    suspend fun useSetup(text: String): SetupResult {
+        val setup = DeviceSetup.decode(text)
+            ?: return SetupResult("That isn't a NaviMuse setup code. On the other device: Settings → Set up another device.")
+        val server = setup.server
+        if (server != null && server.hasLogin) {
+            val current = login.value
+            val other = current != null && (current.username != server.username || current.baseUrl != server.url)
+            // Plays count for whoever is signed in.
+            if (other) app.player.stopAndClear()
+            logIn(server.url, server.username, server.password)?.let { return SetupResult("Couldn't sign in with the login in that code: $it") }
+        }
+        setup.audioMuse?.let { app.saveAudioMuse(it) }
+        setup.tidal?.let { app.saveTidal(it) }
+        setup.tidarr?.let { app.saveTidarr(it) }
+        setup.share?.let { app.saveShare(it) }
+        setup.settings?.let { o -> app.updateSettings { DeviceSetup.applySettings(o, it) } }
+        return SetupResult(address = server?.url?.takeIf { !server.hasLogin })
+    }
+
+    // --- accounts ----------------------------------------------------------------------------
+
+    /** Every Navidrome account signed in to on this phone. */
+    val accounts: StateFlow<List<Store.Account>> get() = app.accounts
+
+    /** "user@server" for the account in use. */
+    fun accountKey(): String = login.value?.let { "${it.username}@${it.baseUrl}" }.orEmpty()
+
+    /** Uses another saved account (playback stops; what's shown is made again for it). */
+    fun switchAccount(account: Store.Account) {
+        app.switchAccount(account)
+        synchronized(this) { starredCall = null }
+        refreshServerInfo()
+        player.connect()
+        say("Signed in as ${account.username}")
+    }
+
+    /** Opens the sign-in screen for another account; the saved ones stay. */
+    fun addAccount() = app.addAccount()
+
+    /** Removes [account] from this phone (another takes over; the last one is a log out). */
+    fun removeAccount(account: Store.Account) {
+        val wasInUse = account.username == login.value?.username && account.baseUrl == login.value?.baseUrl
+        app.removeAccount(account)
+        if (wasInUse && login.value != null) {
+            synchronized(this) { starredCall = null }
+            refreshServerInfo()
+            player.connect()
+            say("Signed in as ${login.value?.username}")
+        }
     }
 
     /** Tests and saves the optional AudioMuse-AI connection. Returns an error message, or null. */
@@ -925,7 +1017,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     private suspend fun fillIn(queue: Map<String, TidarrStatus>?) {
         val now = System.currentTimeMillis()
-        val all = ImportFillIns.all.value
+        // Playlists belong to the account they were saved in: only its songs go in now.
+        val me = accountKey()
+        val all = ImportFillIns.all.value.filter { it.account.isEmpty() || it.account == me }
         val failed = all.filter { it.songId == null && queue?.get(it.tidalId) == TidarrStatus.FAILED }
         val stale = all.filter { now - it.sentAt > ImportFillIns.GIVE_UP_MS }
         ImportFillIns.remove(failed + stale)
@@ -1077,7 +1171,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (id in already) continue
             try {
                 client.add(TidarrItem(id, TidarrItem.Kind.TRACK, w.title, w.artists.joinToString(", ")))
-                added += ImportFillIns.FillIn(id, w, key, name, System.currentTimeMillis())
+                added += ImportFillIns.FillIn(id, w, key, name, System.currentTimeMillis(), account = accountKey())
                 tidarrTitles[id] = w.title
                 _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
             } catch (e: CancellationException) {

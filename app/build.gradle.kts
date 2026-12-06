@@ -105,6 +105,9 @@ dependencies {
     // app is installed from a GitHub release, which the Play Store would otherwise do: faster
     // start, smoother scrolling.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Setting up another device: show the setup as a QR code, and scan one.
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // The watch app (Wear OS) talks to the phone over the Wearable data layer.
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
