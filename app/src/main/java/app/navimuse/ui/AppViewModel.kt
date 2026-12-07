@@ -44,6 +44,7 @@ import app.navimuse.net.TidalLinks
 import app.navimuse.net.TidalLogin
 import app.navimuse.net.TidalAlbum
 import app.navimuse.net.TidalSearch
+import app.navimuse.net.AiMadeException
 import app.navimuse.net.TidarrClient
 import app.navimuse.net.TidarrItem
 import app.navimuse.net.TidarrLogin
@@ -1104,6 +1105,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             say("Add your Tidarr in Settings → Tidarr first.")
             return
         }
+        if (_tidarrDownloads.value[item.id] == TidarrStatus.AI_MADE) {
+            say("TIDAL marks ${item.title} as AI-made, so it isn't downloaded.")
+            return
+        }
         // Sent already: not twice.
         if (_tidarrDownloads.value[item.id].let { it != null && it != TidarrStatus.FAILED }) {
             say("${item.title} is in Tidarr already")
@@ -1118,6 +1123,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 watchTidarr()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: AiMadeException) {
+                // Marked, so it shows as AI-made instead of a download button.
+                _tidarrDownloads.value = _tidarrDownloads.value + (item.id to TidarrStatus.AI_MADE)
+                say(friendly(e))
             } catch (e: Exception) {
                 _tidarrDownloads.value = _tidarrDownloads.value - item.id
                 say(friendly(e))
@@ -1152,7 +1161,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (queue != null) {
                     val before = _tidarrDownloads.value
                     // Gone from the queue (cleared in Tidarr): left as it was.
-                    val now = before.mapValues { (id, status) -> queue[id] ?: status }
+                    val now = before.mapValues { (id, status) -> if (status == TidarrStatus.AI_MADE) status else queue[id] ?: status }
                     _tidarrDownloads.value = now
                     val done = now.filter { (id, status) -> status == TidarrStatus.FINISHED && before[id] != TidarrStatus.FINISHED }.keys
                     val importDone = fillIns.any { it.songId == null && queue[it.tidalId] == TidarrStatus.FINISHED }
@@ -1251,7 +1260,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Missing songs from a TIDAL import sent to Tidarr: [sent] of them; [left] not, because of [problem]. */
-    data class TidarrSend(val sent: Int, val left: Int, val problem: String? = null)
+    /** Songs sent to Tidarr; [left] not sent ([problem] says why); [aiMade] not sent because TIDAL marks them AI-made. */
+    data class TidarrSend(val sent: Int, val left: Int, val problem: String? = null, val aiMade: Int = 0)
 
     private val imports = HashMap<String, ImportSource>()
 
@@ -1352,6 +1362,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val client = TidarrClient(app.http, login)
         val added = ArrayList<ImportFillIns.FillIn>()
         var failed = 0
+        var aiMade = 0
         var problem: String? = null
         for (w in fetch) {
             val id = w.tidalId ?: continue
@@ -1363,6 +1374,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: AiMadeException) {
+                // Never downloaded, and not waited for.
+                aiMade++
+                _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.AI_MADE)
             } catch (e: Exception) {
                 failed++
                 problem = friendly(e)
@@ -1373,7 +1388,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ImportFillIns.add(added)
         if (added.isNotEmpty()) watchTidarr()
         val sent = already.size + added.size
-        return TidarrSend(sent, fetch.size - sent, problem.takeIf { sent < fetch.size })
+        val left = fetch.size - sent - aiMade
+        return TidarrSend(sent, left, problem.takeIf { left > 0 }, aiMade)
     }
 
     /**

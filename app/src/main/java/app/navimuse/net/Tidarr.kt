@@ -1,5 +1,6 @@
 package app.navimuse.net
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -24,30 +25,46 @@ data class TidarrItem(val id: String, val kind: Kind, val title: String, val art
     val url: String get() = "https://listen.tidal.com/${kind.type}/$id"
 }
 
-/** Where a download is in Tidarr's queue. */
-enum class TidarrStatus { QUEUED, DOWNLOADING, PROCESSING, FINISHED, FAILED }
+/**
+ * Where a download is in Tidarr's queue. [AI_MADE]: never sent, because TIDAL marks it as
+ * AI-made (the app's own, not Tidarr's).
+ */
+enum class TidarrStatus { QUEUED, DOWNLOADING, PROCESSING, FINISHED, FAILED, AI_MADE }
+
+/** Thrown instead of sending something TIDAL marks as AI-made: it's never downloaded. */
+class AiMadeException(val title: String) : IOException("TIDAL marks $title as AI-made, so it isn't downloaded.")
 
 /**
  * Talks to Tidarr, and only to add downloads and read its queue: it never removes anything,
  * changes Tidarr's settings or touches its TIDAL sign-in. Tidarr saves into your music folder;
  * Navidrome picks new songs up when it scans.
+ *
+ * Nothing AI-made is ever added: before each download, TIDAL is asked (through Tidarr's own
+ * TIDAL sign-in) whether it marks the song, the album or any song on it, or the artist as
+ * AI-made. If it does, or the answer can't be had, nothing is sent.
  */
 class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogin) {
 
     private fun url(path: String) = (login.baseUrl.trimEnd('/') + path).toHttpUrlOrNull()
         ?: throw IOException("That Tidarr address doesn't look right.")
 
-    private class Answer(val code: Int, val body: String) {
-        val denied get() = code == 401 || code == 403
+    /**
+     * [tidal]: a request passed on to TIDAL by Tidarr, where 401 means Tidarr's TIDAL sign-in ran
+     * out (Tidarr itself refuses with 403).
+     */
+    private class Answer(val code: Int, val body: String, val tidal: Boolean = false) {
+        val denied get() = code == 403 || (code == 401 && !tidal)
     }
 
-    private fun execute(request: Request.Builder): Answer = try {
-        http.newCall(request.build()).execute().use { Answer(it.code, it.body?.string().orEmpty()) }
+    private fun execute(request: Request.Builder, tidal: Boolean = false): Answer = try {
+        http.newCall(request.build()).execute().use { Answer(it.code, it.body?.string().orEmpty(), tidal) }
     } catch (e: IOException) {
         throw IOException("Can't reach Tidarr at ${login.baseUrl}. Is it running, and is the address right?", e)
     }
 
     private fun Answer.text(): String {
+        if (tidal && code == 401) throw IOException("Tidarr isn't signed in to TIDAL any more. Sign in again in Tidarr's settings.")
+        if (tidal && code !in 200..299) throw IOException("TIDAL answered HTTP $code through Tidarr.")
         if (code !in 200..299) throw IOException("Tidarr answered HTTP $code.")
         return body
     }
@@ -56,20 +73,20 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
      * Sends [request], signed in the way this Tidarr takes: with nothing (no password set), the
      * API key, or a sign-in token from its password (kept until Tidarr stops taking it).
      */
-    private suspend fun send(request: () -> Request.Builder): String = withContext(Dispatchers.IO) {
+    private suspend fun send(tidal: Boolean = false, request: () -> Request.Builder): String = withContext(Dispatchers.IO) {
         val secret = login.apiKey.trim()
         tokens[login]?.let { token ->
-            val r = execute(request().header("Authorization", "Bearer $token"))
+            val r = execute(request().header("Authorization", "Bearer $token"), tidal)
             if (!r.denied) return@withContext r.text()
             tokens.remove(login)
         }
-        val r = execute(if (secret.isEmpty()) request() else request().header("X-Api-Key", secret))
+        val r = execute(if (secret.isEmpty()) request() else request().header("X-Api-Key", secret), tidal)
         if (!r.denied) return@withContext r.text()
         if (secret.isEmpty()) throw IOException("Tidarr has a password. Enter it, or Tidarr's API key, in Settings → Tidarr.")
         // Not an API key: maybe it's the password.
         val token = signIn(secret) ?: throw IOException("Tidarr didn't accept that password or API key.")
         tokens[login] = token
-        val again = execute(request().header("Authorization", "Bearer $token"))
+        val again = execute(request().header("Authorization", "Bearer $token"), tidal)
         if (again.denied) throw IOException("Tidarr didn't accept that password or API key.")
         again.text()
     }
@@ -87,10 +104,49 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
         send { Request.Builder().url(url("/api/settings")).get() }
     }
 
-    /** Adds [item] to Tidarr's download queue. */
+    /**
+     * Adds [item] to Tidarr's download queue, unless TIDAL marks it as AI-made ([AiMadeException]).
+     * When that can't be checked, it isn't sent either.
+     */
     suspend fun add(item: TidarrItem) {
+        val aiMade = try {
+            isAiMade(item)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("Couldn't check with TIDAL whether ${item.title} is AI-made, so it wasn't sent. ${e.message.orEmpty()}".trim(), e)
+        }
+        if (aiMade) throw AiMadeException(item.title)
         send { Request.Builder().url(url("/api/save")).post(TidarrApi.saveBody(item).toString().toRequestBody(JSON)) }
     }
+
+    /**
+     * Whether TIDAL marks [item] as AI-made: the song; the album or any song on it; or the artist.
+     * TIDAL's apps show these with an "AI" badge. Asked through Tidarr, with its TIDAL sign-in.
+     */
+    suspend fun isAiMade(item: TidarrItem): Boolean {
+        val country = country()
+        suspend fun tidal(vararg path: String, limit: Int? = null): String {
+            val u = url("/proxy/tidal/v1").newBuilder().apply {
+                path.forEach { addPathSegment(it) }
+                addQueryParameter("countryCode", country)
+                addQueryParameter("deviceType", "BROWSER")
+                addQueryParameter("locale", "en_US")
+                limit?.let { addQueryParameter("limit", it.toString()) }
+            }.build()
+            return send(tidal = true) { Request.Builder().url(u).get() }
+        }
+        return when (item.kind) {
+            TidarrItem.Kind.TRACK -> TidarrApi.aiMade(tidal("tracks", item.id))
+            TidarrItem.Kind.ALBUM -> TidarrApi.aiMade(tidal("albums", item.id)) ||
+                TidarrApi.anyAiMade(tidal("albums", item.id, "tracks", limit = 100))
+            TidarrItem.Kind.ARTIST -> TidarrApi.aiMade(tidal("artists", item.id))
+        }
+    }
+
+    /** The country Tidarr's TIDAL account is in (TIDAL's answers depend on it); asked once. */
+    private suspend fun country(): String =
+        countries[login] ?: TidarrApi.country(send { Request.Builder().url(url("/api/settings")).get() }).also { countries[login] = it }
 
     /** What's in Tidarr's queue, by TIDAL id. */
     suspend fun queue(): Map<String, TidarrStatus> =
@@ -101,6 +157,9 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
 
         /** Sign-in tokens from a Tidarr's password, by login. */
         private val tokens = java.util.concurrent.ConcurrentHashMap<TidarrLogin, String>()
+
+        /** The country of each Tidarr's TIDAL account, by login. */
+        private val countries = java.util.concurrent.ConcurrentHashMap<TidarrLogin, String>()
     }
 }
 
@@ -133,6 +192,31 @@ object TidarrApi {
             out[id] = status(o.optString("status"))
         }
         return out
+    }
+
+    /** The country code in Tidarr's settings (tiddl_config.auth.country_code); "US" when it has none. */
+    fun country(json: String): String =
+        runCatching { JSONObject(json).optJSONObject("tiddl_config")?.optJSONObject("auth")?.optString("country_code") }
+            .getOrNull()?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } } ?: "US"
+
+    /**
+     * Whether a TIDAL song, album or artist (its v1 answer) is marked AI-made: {"id": …, "ai": true}.
+     * An answer that isn't one of those is an error, so nothing is sent on a guess.
+     */
+    fun aiMade(json: String): Boolean {
+        val o = runCatching { JSONObject(json) }.getOrNull()
+        if (o == null || !o.has("id")) throw IOException("TIDAL's answer didn't look right.")
+        return o.optBoolean("ai", false)
+    }
+
+    /** Whether any song in a TIDAL list ({"items": [song…]} or [{"item": song}…]) is marked AI-made. */
+    fun anyAiMade(json: String): Boolean {
+        val items = runCatching { JSONObject(json).optJSONArray("items") }.getOrNull()
+            ?: throw IOException("TIDAL's answer didn't look right.")
+        return (0 until items.length()).any { i ->
+            val o = items.optJSONObject(i) ?: return@any false
+            (o.optJSONObject("item") ?: o).optBoolean("ai", false)
+        }
     }
 
     /** The token in Tidarr's sign-in answer ({"status": "ok", "token": "…"}), if there is one. */

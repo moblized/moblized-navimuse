@@ -250,6 +250,8 @@ private fun DownloadState(inLibrary: Boolean, status: TidarrStatus?, onDownload:
             TidarrStatus.FINISHED -> Icon(Icons.Filled.CheckCircle, "Downloaded", tint = MaterialTheme.colorScheme.primary)
             // Tidarr keeps failed downloads in its queue, with the reason and a retry button.
             TidarrStatus.FAILED -> Icon(Icons.Filled.ErrorOutline, "Download failed. Open Tidarr to see why", tint = MaterialTheme.colorScheme.error)
+            // TIDAL marks it as AI-made: never downloaded.
+            TidarrStatus.AI_MADE -> Text("AI-made", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
         }
     }
 }
