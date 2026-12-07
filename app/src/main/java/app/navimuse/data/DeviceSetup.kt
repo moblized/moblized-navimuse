@@ -85,6 +85,9 @@ object DeviceSetup {
         .put("scrobble", s.scrobble)
         .put("mixSize", s.mixSize)
         .put("autoRadio", s.autoRadio)
+        .put("crossfadeSeconds", s.crossfadeSeconds)
+        .put("crossfadeAlbums", s.crossfadeAlbums)
+        .put("pauseFadeMs", s.pauseFadeMs)
         .put("trashAutoEmpty", s.trashAutoEmpty)
         .put("downloadQuality", s.downloadQuality.name)
         .put("downloadWifiOnly", s.downloadWifiOnly)
@@ -112,6 +115,9 @@ object DeviceSetup {
             scrobble = bool("scrobble", base.scrobble),
             mixSize = int("mixSize", base.mixSize),
             autoRadio = bool("autoRadio", base.autoRadio),
+            crossfadeSeconds = int("crossfadeSeconds", base.crossfadeSeconds).coerceIn(0, app.navimuse.playback.Fade.MAX_CROSSFADE_SECONDS),
+            crossfadeAlbums = bool("crossfadeAlbums", base.crossfadeAlbums),
+            pauseFadeMs = int("pauseFadeMs", base.pauseFadeMs).coerceIn(0, app.navimuse.playback.Fade.MAX_PAUSE_FADE_MS),
             trashAutoEmpty = bool("trashAutoEmpty", base.trashAutoEmpty),
             downloadQuality = enumOr(o.optString("downloadQuality"), base.downloadQuality),
             downloadWifiOnly = bool("downloadWifiOnly", base.downloadWifiOnly),
