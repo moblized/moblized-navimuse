@@ -558,8 +558,10 @@ fun SongMenu(song: Song, expanded: Boolean, onDismiss: () -> Unit, extra: (@Comp
         song.artistId?.let { id -> MenuItem("Go to artist", Icons.Filled.Person) { onDismiss(); ui.navigate(Route.ArtistPage(id)) } }
         extra?.invoke(onDismiss)
         HorizontalDivider()
-        // Moves the file to the Trash on the NAS, after asking (nothing is deleted).
-        MenuItem("Move to Trash", Icons.Filled.Delete) { onDismiss(); ui.trashSong(song) }
+        // Moves the file to the Trash on the NAS, after asking (nothing is deleted). Not for
+        // someone who isn't an admin: the library is everyone's.
+        val canTrash by ui.vm.serverSettingsShown.collectAsState()
+        if (canTrash) MenuItem("Move to Trash", Icons.Filled.Delete) { onDismiss(); ui.trashSong(song) }
     }
 }
 

@@ -374,26 +374,109 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- creating accounts (admin) ------------------------------------------------------------
+    // --- admins: creating accounts, and the settings only they see ---------------------------
 
-    private val _canCreateAccounts = MutableStateFlow<Boolean?>(null)
+    private val _isAdmin = MutableStateFlow<Boolean?>(null)
 
-    /** Whether the account in use is a Navidrome admin, so can create accounts (null: not known yet). */
-    val canCreateAccounts: StateFlow<Boolean?> = _canCreateAccounts.asStateFlow()
+    /**
+     * Whether the account in use is a Navidrome admin (null: not known yet). Kept per account,
+     * so it's known straight away, offline too, and asked again each time the app starts.
+     */
+    val isAdmin: StateFlow<Boolean?> = _isAdmin.asStateFlow()
+
+    private val _adminUnlocked = MutableStateFlow(false)
+
+    /** An admin showed the hidden settings on a non-admin's phone with their password (for a while). */
+    val adminUnlocked: StateFlow<Boolean> = _adminUnlocked.asStateFlow()
+
+    private val _serverSettingsShown = MutableStateFlow(true)
+
+    /**
+     * Whether Settings shows what changes the server side: Navidrome accounts, AudioMuse-AI,
+     * TIDAL, Tidarr, the music folder, Trash and Duplicates, and setting up other devices.
+     * Hidden only when the account in use is known not to be an admin, until an admin unlocks it.
+     */
+    val serverSettingsShown: StateFlow<Boolean> = _serverSettingsShown.asStateFlow()
 
     @Volatile private var adminCheckedFor: String? = null
+    private var relock: Job? = null
 
-    /** Asks Navidrome whether the account in use is an admin (once per account). */
-    fun checkAdmin() {
-        val l = login.value ?: run { _canCreateAccounts.value = false; return }
-        val key = accountKey()
-        if (adminCheckedFor == key && _canCreateAccounts.value != null) return
-        adminCheckedFor = key
-        _canCreateAccounts.value = null
+    private fun showServerSettings() {
+        _serverSettingsShown.value = _isAdmin.value != false || _adminUnlocked.value
+    }
+
+    init {
+        // Asked as soon as an account is in use (signing in needs the server, so it's answered then).
         viewModelScope.launch {
-            val admin = runCatching { NavidromeNative(app.http, l).admin() }.getOrDefault(false)
-            if (accountKey() == key) _canCreateAccounts.value = admin else adminCheckedFor = null
+            var last: String? = null
+            login.collect {
+                val key = accountKey()
+                if (key != last) {
+                    last = key
+                    lockAdmin()
+                    checkAdmin()
+                }
+            }
         }
+    }
+
+    /** Asks Navidrome whether the account in use is an admin (once per account while the app runs). */
+    fun checkAdmin(force: Boolean = false) {
+        val l = login.value ?: run {
+            _isAdmin.value = null
+            showServerSettings()
+            return
+        }
+        val key = accountKey()
+        if (!force && adminCheckedFor == key) return
+        adminCheckedFor = key
+        _isAdmin.value = app.store.knownAdmin(key)
+        showServerSettings()
+        viewModelScope.launch {
+            val answer = runCatching { NavidromeNative(app.http, l).admin() }
+            if (accountKey() != key) return@launch
+            answer.onSuccess { admin ->
+                app.store.saveKnownAdmin(key, admin)
+                _isAdmin.value = admin
+                showServerSettings()
+            }.onFailure { adminCheckedFor = null } // asked again next time
+        }
+    }
+
+    /**
+     * Shows the hidden settings on a non-admin's phone for [UNLOCK_MINUTES], once Navidrome says
+     * [username] and [password] are an admin's. Returns an error, or null.
+     */
+    suspend fun unlockAsAdmin(username: String, password: String): String? {
+        val l = login.value ?: return "Sign in first."
+        if (username.isBlank() || password.isEmpty()) return "Enter an admin's username and password."
+        val admin = try {
+            NavidromeNative(app.http, l.copy(username = username.trim(), password = password)).admin()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: java.io.IOException) {
+            if (e.message.orEmpty().contains("didn't accept")) return "Navidrome didn't accept that username and password."
+            return friendly(e)
+        } catch (e: Exception) {
+            return friendly(e)
+        }
+        if (!admin) return "${username.trim()} isn't an admin."
+        _adminUnlocked.value = true
+        showServerSettings()
+        relock?.cancel()
+        relock = viewModelScope.launch {
+            delay(UNLOCK_MINUTES * 60_000L)
+            lockAdmin()
+        }
+        return null
+    }
+
+    /** Hides the admin settings again on a non-admin's phone. */
+    fun lockAdmin() {
+        relock?.cancel()
+        relock = null
+        _adminUnlocked.value = false
+        showServerSettings()
     }
 
     /** Your Navidrome's music libraries (empty when it can't say). */
@@ -1664,6 +1747,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** How long an admin's unlock shows the hidden settings on a non-admin's phone. */
+        const val UNLOCK_MINUTES = 10
+
         /** How long one favourites request is shared (see starredShared). */
         private const val STARRED_SHARE_MS = 10_000L
         /** How often coming back to the app looks for favourites to download. */

@@ -65,6 +65,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -202,10 +207,17 @@ private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store
     val info by vm.serverInfo.collectAsState()
     val accounts by vm.accounts.collectAsState()
     val scan = rememberQrScanner("Point at the setup code on your other NaviMuse") { vm.useScannedSetup(it) }
+    // Someone who isn't a Navidrome admin sees only their own account here: nothing that changes
+    // the server, AudioMuse-AI, TIDAL, Tidarr or the music folder (an admin can show it all).
+    val shown by vm.serverSettingsShown.collectAsState()
+    val isAdmin by vm.isAdmin.collectAsState()
+    val unlocked by vm.adminUnlocked.collectAsState()
+    var unlocking by remember { mutableStateOf(false) }
+    LaunchedEffect(login) { vm.checkAdmin() }
     Group("Navidrome")
     // Every account signed in to here: the one in use first; tap another to switch to it.
     val inUse = "${login?.username}@${login?.baseUrl}"
-    accounts.sortedByDescending { it.key == inUse }.forEach { a ->
+    accounts.sortedByDescending { it.key == inUse }.filter { shown || it.key == inUse }.forEach { a ->
         val current = a.key == inUse
         ListItem(
             headlineContent = { Text(a.username) },
@@ -226,24 +238,49 @@ private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store
                 )
             },
             trailingContent = {
-                IconButton(onClick = { onRemove(a) }) {
-                    Icon(Icons.AutoMirrored.Filled.Logout, if (accounts.size <= 1) "Log out" else "Remove ${a.username} from this phone")
+                if (shown) {
+                    IconButton(onClick = { onRemove(a) }) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, if (accounts.size <= 1) "Log out" else "Remove ${a.username} from this phone")
+                    }
                 }
             },
-            modifier = if (current) Modifier else Modifier.clickable { vm.switchAccount(a) },
+            modifier = if (current || !shown) Modifier else Modifier.clickable { vm.switchAccount(a) },
         )
     }
-    ListItem(
-        headlineContent = { Text("Add another account") },
-        supportingContent = { Text("Sign in as someone else; switch between accounts here") },
-        leadingContent = { Icon(Icons.Filled.PersonAdd, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = Modifier.clickable { vm.addAccount() },
-    )
-    // Admins can make accounts for other people (asked once per account).
-    val canCreate by vm.canCreateAccounts.collectAsState()
+    if (!shown) {
+        ListItem(
+            headlineContent = { Text("Admin settings") },
+            supportingContent = {
+                Text(
+                    "${login?.username} isn't a Navidrome admin, so the server, AudioMuse-AI, TIDAL, Tidarr and music folder " +
+                        "settings are hidden. An admin can show them with their password.",
+                )
+            },
+            leadingContent = { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            modifier = Modifier.clickable { unlocking = true },
+        )
+    } else if (unlocked && isAdmin == false) {
+        ListItem(
+            headlineContent = { Text("Hide admin settings again") },
+            supportingContent = {
+                Text("Showing for an admin. They hide again by themselves after ${AppViewModel.UNLOCK_MINUTES} minutes.")
+            },
+            leadingContent = { Icon(Icons.Filled.LockOpen, null, tint = MaterialTheme.colorScheme.primary) },
+            modifier = Modifier.clickable { vm.lockAdmin() },
+        )
+    }
+    if (unlocking) UnlockAdminDialog(vm) { unlocking = false }
+    if (shown) {
+        ListItem(
+            headlineContent = { Text("Add another account") },
+            supportingContent = { Text("Sign in as someone else; switch between accounts here") },
+            leadingContent = { Icon(Icons.Filled.PersonAdd, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            modifier = Modifier.clickable { vm.addAccount() },
+        )
+    }
+    // Admins can make accounts for other people (as themselves, so only when signed in as one).
     var creating by remember { mutableStateOf(false) }
-    LaunchedEffect(login) { vm.checkAdmin() }
-    if (canCreate == true) {
+    if (isAdmin == true) {
         ListItem(
             headlineContent = { Text("Create an account") },
             supportingContent = { Text("Make a Navidrome account for someone else (you're an admin)") },
@@ -253,19 +290,21 @@ private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store
     }
     if (creating) CreateAccountDialog(vm) { creating = false }
 
-    Group("Other devices")
-    LinkRow(
-        "Set up another device",
-        "Install NaviMuse there and copy this setup to it: two QR codes, nothing to type",
-        Icons.Filled.QrCode2,
-        Route.DeviceSetupPage,
-    )
-    ListItem(
-        headlineContent = { Text("Copy from another device") },
-        supportingContent = { Text("Scan the setup code shown on your other NaviMuse") },
-        leadingContent = { Icon(Icons.Filled.QrCodeScanner, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-        modifier = Modifier.clickable { scan() },
-    )
+    if (shown) {
+        Group("Other devices")
+        LinkRow(
+            "Set up another device",
+            "Install NaviMuse there and copy this setup to it: two QR codes, nothing to type",
+            Icons.Filled.QrCode2,
+            Route.DeviceSetupPage,
+        )
+        ListItem(
+            headlineContent = { Text("Copy from another device") },
+            supportingContent = { Text("Scan the setup code shown on your other NaviMuse") },
+            leadingContent = { Icon(Icons.Filled.QrCodeScanner, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            modifier = Modifier.clickable { scan() },
+        )
+    }
     ListItem(
         headlineContent = { Text("Safety") },
         supportingContent = { Text("What this app will never do, and how to keep AudioMuse-AI from touching your files") },
@@ -274,21 +313,23 @@ private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store
         modifier = Modifier.clickable { ui.navigate(Route.Safety) },
     )
 
-    HorizontalDivider()
-    Group("AudioMuse-AI (optional)")
-    AudioMuseSettings(vm)
+    if (shown) {
+        HorizontalDivider()
+        Group("AudioMuse-AI (optional)")
+        AudioMuseSettings(vm)
 
-    HorizontalDivider()
-    Group("TIDAL (optional)")
-    TidalSettings(vm)
+        HorizontalDivider()
+        Group("TIDAL (optional)")
+        TidalSettings(vm)
 
-    HorizontalDivider()
-    Group("Tidarr (optional)")
-    TidarrSettings(vm)
+        HorizontalDivider()
+        Group("Tidarr (optional)")
+        TidarrSettings(vm)
 
-    HorizontalDivider()
-    Group("Music folder (SMB, optional)")
-    MusicFolderSettings(vm)
+        HorizontalDivider()
+        Group("Music folder (SMB, optional)")
+        MusicFolderSettings(vm)
+    }
 
     HorizontalDivider()
     Group("Updates")
@@ -325,18 +366,22 @@ private fun PlaybackSettings(vm: AppViewModel) {
         modifier = Modifier.padding(horizontal = 16.dp),
     )
     SwitchedSongsRow()
-    LinkRow("Duplicates", "The same song more than once: find them, keep the best copy.", Icons.Filled.ContentCopy, Route.Duplicates)
-    val waitingForHome by vm.trashQueue.collectAsState()
-    LinkRow(
-        "Trash",
-        when (waitingForHome.size) {
-            0 -> "Songs you deleted, on your NAS. Put them back from here."
-            1 -> "1 song waiting to move there next time you're on home Wi-Fi."
-            else -> "${waitingForHome.size} songs waiting to move there next time you're on home Wi-Fi."
-        },
-        Icons.Filled.Delete,
-        Route.Trash,
-    )
+    // Duplicates and the Trash change the library everyone shares: admins only.
+    val shown by vm.serverSettingsShown.collectAsState()
+    if (shown) {
+        LinkRow("Duplicates", "The same song more than once: find them, keep the best copy.", Icons.Filled.ContentCopy, Route.Duplicates)
+        val waitingForHome by vm.trashQueue.collectAsState()
+        LinkRow(
+            "Trash",
+            when (waitingForHome.size) {
+                0 -> "Songs you deleted, on your NAS. Put them back from here."
+                1 -> "1 song waiting to move there next time you're on home Wi-Fi."
+                else -> "${waitingForHome.size} songs waiting to move there next time you're on home Wi-Fi."
+            },
+            Icons.Filled.Delete,
+            Route.Trash,
+        )
+    }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text("Daily Mix and radio length: ${settings.mixSize} songs", style = MaterialTheme.typography.bodyLarge)
         Slider(
@@ -992,4 +1037,66 @@ private fun AudioMuseSettings(vm: AppViewModel) {
         }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/** An admin types their Navidrome username and password to show the hidden settings for a while. */
+@Composable
+private fun UnlockAdminDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+        icon = { Icon(Icons.Filled.Lock, null) },
+        title = { Text("Show admin settings") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "An admin's Navidrome username and password. Nothing is saved, and the settings hide again after " +
+                        "${AppViewModel.UNLOCK_MINUTES} minutes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    username,
+                    { username = it },
+                    label = { Text("Admin username") },
+                    singleLine = true,
+                    enabled = !working,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    password,
+                    { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    enabled = !working,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !working && username.isNotBlank() && password.isNotEmpty(),
+                onClick = {
+                    working = true
+                    error = null
+                    scope.launch {
+                        val problem = vm.unlockAsAdmin(username, password)
+                        working = false
+                        if (problem == null) onDismiss() else error = problem
+                    }
+                },
+            ) { Text("Show") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !working) { Text("Cancel") } },
+    )
 }
