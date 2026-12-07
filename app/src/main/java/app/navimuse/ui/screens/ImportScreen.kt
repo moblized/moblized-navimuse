@@ -122,12 +122,17 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             p.tidarr?.let { t ->
+                                val aiText = when (t.aiMade) {
+                                    0 -> null
+                                    1 -> "TIDAL marks 1 missing song as AI-made, so it isn't downloaded."
+                                    else -> "TIDAL marks ${t.aiMade} missing songs as AI-made, so they aren't downloaded."
+                                }
                                 val text = when {
                                     t.sent > 0 -> (if (t.sent == 1) "1 missing song is" else "${t.sent} missing songs are") +
                                         " downloading with Tidarr. Save the playlist and they join it once Navidrome has them." +
                                         (t.problem?.let { " ${t.left} couldn't be sent: $it" } ?: "")
                                     else -> t.problem.orEmpty()
-                                }
+                                }.let { listOfNotNull(it.takeIf { s -> s.isNotBlank() }, aiText).joinToString(" ") }
                                 if (text.isNotBlank()) {
                                     Text(
                                         text,
@@ -205,10 +210,11 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                                             TidarrStatus.PROCESSING -> "Almost done"
                                             TidarrStatus.FINISHED -> "Downloaded"
                                             TidarrStatus.FAILED -> "Failed"
+                                            TidarrStatus.AI_MADE -> "AI-made"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = when (status) {
-                                            TidarrStatus.FAILED -> MaterialTheme.colorScheme.error
+                                            TidarrStatus.FAILED, TidarrStatus.AI_MADE -> MaterialTheme.colorScheme.error
                                             TidarrStatus.FINISHED -> MaterialTheme.colorScheme.primary
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },

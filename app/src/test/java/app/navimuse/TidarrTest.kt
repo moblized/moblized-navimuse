@@ -136,4 +136,26 @@ class TidarrTest {
         )
         assertEquals(listOf("3"), TidalMatch.missing(tidal, library).map { it.id })
     }
+
+    @Test
+    fun tidalsAiMarkIsRead() {
+        assertTrue(TidarrApi.aiMade("""{"id":563252070,"title":"The House That Waited for Me","explicit":false,"ai":true}"""))
+        assertFalse(TidarrApi.aiMade("""{"id":1,"title":"Real","ai":false}"""))
+        assertFalse("no mark: not AI-made", TidarrApi.aiMade("""{"id":1,"title":"Older answer"}"""))
+        // Not a song, album or artist at all: an error, so nothing is sent on a guess.
+        assertTrue(runCatching { TidarrApi.aiMade("""{"status":404,"userMessage":"Not found"}""") }.isFailure)
+        assertTrue(runCatching { TidarrApi.aiMade("<html>") }.isFailure)
+        assertTrue(TidarrApi.anyAiMade("""{"items":[{"id":1,"ai":false},{"id":2,"ai":true}]}"""))
+        assertTrue(TidarrApi.anyAiMade("""{"items":[{"item":{"id":2,"ai":true},"type":"track"}]}"""))
+        assertFalse(TidarrApi.anyAiMade("""{"items":[{"id":1,"ai":false},{"id":3}]}"""))
+        assertTrue(runCatching { TidarrApi.anyAiMade("{}") }.isFailure)
+    }
+
+    @Test
+    fun theCountryComesFromTidarrsTidalAccount() {
+        assertEquals("SE", TidarrApi.country("""{"noToken":false,"tiddl_config":{"auth":{"country_code":"se"}}}"""))
+        assertEquals("US", TidarrApi.country("""{"tiddl_config":{"auth":{}}}"""))
+        assertEquals("US", TidarrApi.country("""{"tiddl_config":{"auth":{"country_code":"EN-x"}}}"""))
+        assertEquals("US", TidarrApi.country("nope"))
+    }
 }
