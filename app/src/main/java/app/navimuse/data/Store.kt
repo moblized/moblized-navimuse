@@ -126,7 +126,17 @@ class Store(context: Context) {
         saveAccounts(if (list.any { it.key == account.key }) list.map { if (it.key == account.key) account else it } else list + account)
     }
 
-    fun removeAccount(key: String) = saveAccounts(accounts().filterNot { it.key == key })
+    fun removeAccount(key: String) {
+        saveAccounts(accounts().filterNot { it.key == key })
+        prefs.edit().remove("admin:$key").apply()
+    }
+
+    /** Whether account [key] was a Navidrome admin when last asked (null: never asked). */
+    fun knownAdmin(key: String): Boolean? = prefs.getString("admin:$key", null)?.toBooleanStrictOrNull()
+
+    fun saveKnownAdmin(key: String, admin: Boolean) {
+        prefs.edit().putString("admin:$key", admin.toString()).apply()
+    }
 
     fun clearServer() {
         prefs.edit().remove("serverUrl").remove("username").remove("password").apply()
