@@ -1,5 +1,6 @@
 package app.navimuse.data
 
+import app.navimuse.playback.Fade
 import android.content.Context
 import android.content.SharedPreferences
 import app.navimuse.net.AudioMuseLogin
@@ -31,6 +32,12 @@ data class Settings(
     val mixSize: Int = 50,
     /** When the queue runs out (its last song, a single, a one-song album), add radio and keep going. */
     val autoRadio: Boolean = true,
+    /** Seconds the end of a song fades into the next (0: off). */
+    val crossfadeSeconds: Int = 5,
+    /** Crossfade between songs of the same album too (off: an album plays without gaps or fades). */
+    val crossfadeAlbums: Boolean = false,
+    /** Milliseconds pausing, playing and skipping fade instead of cutting (0: off). */
+    val pauseFadeMs: Int = 300,
     /** Delete songs for good once they've been in the NAS Trash for 30 days. */
     val trashAutoEmpty: Boolean = true,
     /** Quality songs are saved at for offline play. */
@@ -226,6 +233,9 @@ class Store(context: Context) {
         scrobble = prefs.getBoolean("scrobble", true),
         mixSize = prefs.getInt("mixSize", 50),
         autoRadio = prefs.getBoolean("autoRadio", true),
+        crossfadeSeconds = prefs.getInt("crossfadeSeconds", 5).coerceIn(0, Fade.MAX_CROSSFADE_SECONDS),
+        crossfadeAlbums = prefs.getBoolean("crossfadeAlbums", false),
+        pauseFadeMs = prefs.getInt("pauseFadeMs", 300).coerceIn(0, Fade.MAX_PAUSE_FADE_MS),
         trashAutoEmpty = prefs.getBoolean("trashAutoEmpty", true),
         downloadQuality = enumOr(prefs.getString("downloadQuality", null), Quality.ORIGINAL),
         downloadWifiOnly = prefs.getBoolean("downloadWifiOnly", true),
@@ -253,6 +263,9 @@ class Store(context: Context) {
             .putBoolean("scrobble", s.scrobble)
             .putInt("mixSize", s.mixSize)
             .putBoolean("autoRadio", s.autoRadio)
+            .putInt("crossfadeSeconds", s.crossfadeSeconds)
+            .putBoolean("crossfadeAlbums", s.crossfadeAlbums)
+            .putInt("pauseFadeMs", s.pauseFadeMs)
             .putBoolean("trashAutoEmpty", s.trashAutoEmpty)
             .putString("downloadQuality", s.downloadQuality.name)
             .putBoolean("downloadWifiOnly", s.downloadWifiOnly)

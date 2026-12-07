@@ -79,6 +79,7 @@ import app.navimuse.data.DetailsStyle
 import app.navimuse.data.Quality
 import app.navimuse.data.ThemeMode
 import app.navimuse.net.ServerUrl
+import app.navimuse.playback.Fade
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.Route
 import app.navimuse.ui.friendly
@@ -397,6 +398,49 @@ private fun PlaybackSettings(vm: AppViewModel) {
             "Off while repeat is on.",
         settings.autoRadio,
     ) { on -> vm.updateSettings { it.copy(autoRadio = on) } }
+    // Fades: between songs, and on pause, play and skip.
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            if (settings.crossfadeSeconds == 0) "Crossfade: off" else "Crossfade: ${settings.crossfadeSeconds} s",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            "The end of each song fades into the next. Dolby Atmos and surround songs change without one.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = settings.crossfadeSeconds.toFloat(),
+            onValueChange = { v -> vm.updateSettings { it.copy(crossfadeSeconds = v.roundToInt()) } },
+            valueRange = 0f..Fade.MAX_CROSSFADE_SECONDS.toFloat(),
+            steps = Fade.MAX_CROSSFADE_SECONDS - 1,
+        )
+    }
+    if (settings.crossfadeSeconds > 0) {
+        SwitchRow(
+            "Crossfade within an album",
+            "Off: songs from the same album follow each other without a gap or a fade, the way the album was made " +
+                "(live albums and DJ mixes stay seamless).",
+            settings.crossfadeAlbums,
+        ) { on -> vm.updateSettings { it.copy(crossfadeAlbums = on) } }
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            if (settings.pauseFadeMs == 0) "Fade on pause and play: off" else "Fade on pause and play: ${"%.1f".format(settings.pauseFadeMs / 1000f)} s",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            "Pausing, playing and skipping fade out and in instead of cutting. Calls and unplugged headphones still pause at once.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = settings.pauseFadeMs / 100f,
+            onValueChange = { v -> vm.updateSettings { it.copy(pauseFadeMs = v.roundToInt() * 100) } },
+            valueRange = 0f..(Fade.MAX_PAUSE_FADE_MS / 100).toFloat(),
+            steps = Fade.MAX_PAUSE_FADE_MS / 100 - 1,
+        )
+    }
     SwitchRow(
         "Play Dolby Atmos in its original format",
         "Atmos and surround songs stream and download untouched, even on mobile data, so your phone's Dolby decoder plays them. " +

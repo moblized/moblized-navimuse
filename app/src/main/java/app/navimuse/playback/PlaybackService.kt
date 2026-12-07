@@ -63,6 +63,28 @@ class PlaybackService : MediaLibraryService() {
     private var watch: WatchNowPlaying? = null
     private lateinit var player: ExoPlayer
     private lateinit var memory: QueueMemory
+    private var fades: Fades? = null
+
+    // If the phone's Dolby (or other) decoder can't start, try its next decoder instead of stopping.
+    private fun renderers() = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+
+    private fun mediaSources() = DefaultMediaSourceFactory(this)
+        .setDataSourceFactory(Streaming.playerSource(app))
+        .setLoadErrorHandlingPolicy(Streaming.loadErrors())
+
+    private fun musicAttributes() = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
+
+    /**
+     * The second player that carries the end of a song while the next one fades in (see Fades).
+     * It reads the same cache, and leaves audio focus and the notification to the main player.
+     */
+    private fun tailPlayer(): ExoPlayer = ExoPlayer.Builder(this, renderers())
+        .setMediaSourceFactory(mediaSources())
+        .setAudioAttributes(musicAttributes(), /* handleAudioFocus = */ false)
+        .build()
 
     private val app: NaviMuseApp get() = application as NaviMuseApp
 
@@ -70,25 +92,16 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         memory = QueueMemory(this)
 
-        // If the phone's Dolby (or other) decoder can't start, try its next decoder instead of stopping.
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(Streaming.playerSource(app))
-                    .setLoadErrorHandlingPolicy(Streaming.loadErrors()),
-            )
+        player = ExoPlayer.Builder(this, renderers())
+            .setMediaSourceFactory(mediaSources())
             .setLoadControl(Streaming.loadControl())
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
+            .setAudioAttributes(musicAttributes(), /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // Crossfades, and fades on pause, play and skip; the session (app, car, notification)
+        // gets the player with those fades.
+        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer).also { it.start() }
 
         val open = PendingIntent.getActivity(
             this,
@@ -96,7 +109,7 @@ class PlaybackService : MediaLibraryService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        session = MediaLibrarySession.Builder(this, fades!!.sessionPlayer, LibraryCallback())
             .setSessionActivity(open)
             .setMediaButtonPreferences(buttons())
             .build()
@@ -433,6 +446,8 @@ class PlaybackService : MediaLibraryService() {
         watch?.stop()
         session?.release()
         session = null
+        fades?.release()
+        fades = null
         player.release()
         scope.cancel()
         super.onDestroy()
