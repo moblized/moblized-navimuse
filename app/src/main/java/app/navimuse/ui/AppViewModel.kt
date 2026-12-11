@@ -1,5 +1,10 @@
 package app.navimuse.ui
 
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import app.navimuse.net.AlbumListType
+import app.navimuse.net.Genre
+import app.navimuse.mixes.Tastes
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -266,7 +271,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val client = app.clientFor(ServerLogin(base, username.trim(), password, "check"))
         return try {
             val info = client.serverInfo()
+            // Just signed in on this phone (a new account, or a new phone): ask what it listens to.
+            app.store.setTastesPending("${username.trim()}@$base", true)
             app.saveLogin(base, username.trim(), password)
+            _tastesPending.value = true
             app.setServerInfo(info)
             player.connect()
             null
@@ -375,6 +383,95 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- what you listen to --------------------------------------------------------------------
+
+    private val _tastesPending = MutableStateFlow(false)
+
+    /**
+     * Whether to ask the account in use which artists and genres it listens to: after signing in
+     * on this phone (a new account, or a new phone), until it's answered or skipped.
+     */
+    val tastesPending: StateFlow<Boolean> = _tastesPending.asStateFlow()
+
+    /** What the picker shows: every artist (favourites, then most played, then the biggest), and genres. */
+    data class TasteChoices(
+        val artists: List<Artist>,
+        /** Your favourite artists: picked already. */
+        val picked: Set<String>,
+        /** Artists of your most played albums: shown near the top. */
+        val played: Set<String>,
+        val genres: List<Genre>,
+        val pickedGenres: Set<String>,
+    )
+
+    suspend fun tasteChoices(): TasteChoices = coroutineScope {
+        val api = api()
+        val all = async { api.artists() }
+        val starred = async { runCatching { starredShared().artists }.getOrDefault(emptyList()) }
+        val frequent = async { runCatching { api.albumList(AlbumListType.FREQUENT, 60) }.getOrDefault(emptyList()) }
+        val genres = async { runCatching { api.genres() }.getOrDefault(emptyList()) }
+        val picked = starred.await().map { it.id }.toSet()
+        val played = frequent.await().mapNotNull { it.artistId }.toSet()
+        TasteChoices(
+            artists = Tastes.order(all.await(), picked, frequent.await().mapNotNull { it.artistId }),
+            picked = picked,
+            played = played,
+            genres = Tastes.topGenres(genres.await()),
+            pickedGenres = app.store.tasteGenres(accountKey()).toSet(),
+        )
+    }
+
+    /**
+     * Saves what you picked: the artists become (or stop being) your favourites on Navidrome, so
+     * every phone knows them; the genres are kept for this account. Then today's Daily Mixes are
+     * made again from them.
+     */
+    suspend fun saveTastes(choices: TasteChoices, artists: Set<String>, genres: Set<String>) {
+        val api = api()
+        val changes = Tastes.changes(choices.picked, artists)
+        val turns = Semaphore(6)
+        val failed = coroutineScope {
+            changes.map { (id, on) ->
+                async {
+                    turns.withPermit {
+                        runCatching { if (on) api.star(id, SubsonicClient.StarKind.ARTIST) else api.unstar(id, SubsonicClient.StarKind.ARTIST) }
+                            .isFailure
+                    }
+                }
+            }.awaitAll()
+        }.count { it }
+        _stars.update { it + changes }
+        synchronized(this) { starredCall = null }
+        val key = accountKey()
+        app.store.saveTasteGenres(key, choices.genres.map { it.name }.filter { it in genres })
+        tastesDone()
+        remakeDailyMixes()
+        say(
+            when {
+                failed > 0 -> "$failed of your artists couldn't be saved. Try again in Settings → Playback → Artists and genres you like."
+                artists.isEmpty() && genres.isEmpty() -> "Saved. Your Daily Mixes come from what you play."
+                else -> "Saved. Making today's Daily Mixes from what you picked…"
+            },
+        )
+    }
+
+    /** Doesn't ask again on this phone (skipped, or answered). */
+    fun tastesDone() {
+        app.store.setTastesPending(accountKey(), false)
+        _tastesPending.value = false
+    }
+
+    /** Makes today's Daily Mixes again, now (after picking what you listen to). */
+    private fun remakeDailyMixes() {
+        val api = app.api() ?: return
+        val forAccount = DailyMixes.account
+        viewModelScope.launch {
+            runCatching {
+                DailyMixes.refresh(api, mixSize(), force = true, genres = app.store.tasteGenres(forAccount))
+            }.getOrNull()?.let { DailyMixCache.start(app, it) }
+        }
+    }
+
     // --- admins: creating accounts, and the settings only they see ---------------------------
 
     private val _isAdmin = MutableStateFlow<Boolean?>(null)
@@ -416,6 +513,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     last = key
                     lockAdmin()
                     checkAdmin()
+                    _tastesPending.value = key.isNotEmpty() && app.store.tastesPending(key)
                 }
             }
         }
@@ -674,7 +772,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 if (!retry && DailyMixes.day.value != null) delay(DAILY_MIX_WAIT_MS)
-                DailyMixes.refresh(api, mixSize())?.let { DailyMixCache.start(app, it) }
+                DailyMixes.refresh(api, mixSize(), genres = app.store.tasteGenres(forAccount))?.let { DailyMixCache.start(app, it) }
                 dailyMixFailedAt = 0L
             } catch (e: CancellationException) {
                 throw e

@@ -135,7 +135,25 @@ class Store(context: Context) {
 
     fun removeAccount(key: String) {
         saveAccounts(accounts().filterNot { it.key == key })
-        prefs.edit().remove("admin:$key").apply()
+        prefs.edit().remove("admin:$key").remove("tastesPending:$key").remove("tasteGenres:$key").apply()
+    }
+
+    /** Whether to ask account [key] what it listens to: it just signed in on this phone. */
+    fun tastesPending(key: String): Boolean = prefs.getBoolean("tastesPending:$key", false)
+
+    fun setTastesPending(key: String, pending: Boolean) {
+        prefs.edit().putBoolean("tastesPending:$key", pending).apply()
+    }
+
+    /** Genres account [key] picked as what it listens to (its artists are its favourites on the server). */
+    fun tasteGenres(key: String): List<String> =
+        runCatching {
+            val a = org.json.JSONArray(prefs.getString("tasteGenres:$key", null) ?: return emptyList())
+            (0 until a.length()).map { a.getString(it) }
+        }.getOrDefault(emptyList())
+
+    fun saveTasteGenres(key: String, genres: List<String>) {
+        prefs.edit().putString("tasteGenres:$key", org.json.JSONArray(genres).toString()).apply()
     }
 
     /** Whether account [key] was a Navidrome admin when last asked (null: never asked). */
