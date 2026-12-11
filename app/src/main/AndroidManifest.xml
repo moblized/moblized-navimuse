@@ -43,14 +43,16 @@
             android:resource="@xml/automotive_app_desc" />
 
         <!-- The QR scanner (setting up from another device): any way up, not only sideways. -->
+        <!-- NaviMuse stays upright: it never turns sideways, the scanner included. -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="portrait"
             tools:replace="screenOrientation" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <!-- Colour themes (Symfonium / Material Theme Builder JSON): "Open with" and "Share" -->
             <intent-filter android:label="Import colour theme">
