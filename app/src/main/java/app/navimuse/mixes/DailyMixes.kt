@@ -176,11 +176,11 @@ object DailyMixes {
         d
     }
 
-    /** A mix from [album]: one of its songs, then [size] songs that sound like it. */
+    /** A mix from [album]: one of its songs, then [size] songs that sound like it (see SongRadio). */
     suspend fun make(api: SubsonicClient, album: Album, size: Int): Saved {
         val first = Blocklist.allowed(api.album(album.id).songs).randomOrNull()
             ?: throw IllegalStateException("This album has no songs to start a mix from.")
-        val similar = Blocklist.allowed(api.similarSongs(first.id, size)).filter { it.id != first.id }
+        val similar = SongRadio.picks(api, first, size).songs
         return Saved(album, (listOf(first) + similar).distinctBy { it.id })
     }
 
