@@ -28,6 +28,32 @@ class DailyMixesTest {
     }
 
     @Test
+    fun whatYouPickedAlwaysGetsSomeMixes() {
+        val plays = (1..10).map { album("p$it", "Played $it") }
+        val liked = listOf(album("l1", "Liked 1"), album("l2", "Liked 2"), album("l3", "Liked 3"))
+        val picked = DailyMixes.pickAlbums(plays, emptyList(), liked).map { it.id }
+        // Mix 1 is still your most played; the last ones are from what you picked.
+        assertEquals(listOf("p1", "p2", "p3", "p4", "l1", "l2"), picked)
+    }
+
+    @Test
+    fun aNewAccountsMixesComeFromWhatItPicked() {
+        val liked = listOf(album("l1", "Liked 1"), album("l2", "Liked 2"), album("l1b", "Liked 1"))
+        val random = (1..10).map { album("r$it", "Random $it") }
+        val picked = DailyMixes.pickAlbums(emptyList(), random, liked).map { it.id }
+        assertEquals(listOf("l1", "l2", "r1", "r2", "r3", "r4"), picked)
+        // A picked artist you already play a lot isn't a second mix.
+        val again = DailyMixes.pickAlbums(listOf(album("p1", "Liked 1")), emptyList(), liked).map { it.id }
+        assertEquals(listOf("p1", "l2"), again)
+    }
+
+    @Test
+    fun artistsAndGenresTakeTurns() {
+        assertEquals(listOf(1, 10, 2, 20, 3), DailyMixes.takeTurns(listOf(1, 2, 3), listOf(10, 20)))
+        assertEquals(listOf(10), DailyMixes.takeTurns(emptyList(), listOf(10)))
+    }
+
+    @Test
     fun cachingStartsEveryMixBeforeGoingDeeper() {
         val order = DailyMixes.cacheOrder(
             listOf(

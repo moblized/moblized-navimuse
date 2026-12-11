@@ -141,6 +141,8 @@ sealed interface Route {
     data object Favourites : Route
     data object Downloads : Route
     data object SettingsPage : Route
+    /** Which artists and genres you listen to. */
+    data object TastesPage : Route
     /** Install NaviMuse on another device and copy this setup to it. */
     data object DeviceSetupPage : Route
     data object Safety : Route
@@ -322,6 +324,7 @@ fun AppRoot(vm: AppViewModel) {
                                 Route.Favourites -> FavouritesScreen(vm, onBack)
                                 Route.Downloads -> DownloadsScreen(vm, onBack)
                                 Route.SettingsPage -> SettingsScreen(vm, onBack)
+                                Route.TastesPage -> app.navimuse.ui.screens.TastePicker(vm, firstTime = false, onClose = onBack)
                                 Route.DeviceSetupPage -> app.navimuse.ui.screens.DeviceSetupScreen(vm, onBack)
                                 Route.Safety -> SafetyScreen(vm, onBack)
                             }
@@ -337,6 +340,10 @@ fun AppRoot(vm: AppViewModel) {
             ) {
                 NowPlayingScreen(vm, onClose = { showPlayer = false })
             }
+
+            // Just signed in on this phone (a new account, or a new phone): what do you listen to?
+            val askTastes by vm.tastesPending.collectAsStateWithLifecycle()
+            if (askTastes) app.navimuse.ui.screens.TastePicker(vm, firstTime = true, onClose = {})
 
             // Messages and the busy line go on top of everything, the playing screen included,
             // so "Saved playlist" (or what went wrong) shows wherever you are.

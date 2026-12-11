@@ -23,7 +23,7 @@ class DailyMixWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val app = applicationContext as NaviMuseApp
         val api = app.api() ?: return Result.success()
         return try {
-            val day = DailyMixes.refresh(api, app.settings.value.mixSize)
+            val day = DailyMixes.refresh(api, app.settings.value.mixSize, genres = app.store.tasteGenres(DailyMixes.account))
             if (day != null) DailyMixCache.cache(app, day)
             Result.success()
         } catch (e: Exception) {

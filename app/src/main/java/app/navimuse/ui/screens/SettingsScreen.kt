@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.LinearProgressIndicator
@@ -392,6 +393,12 @@ private fun PlaybackSettings(vm: AppViewModel) {
             steps = 7,
         )
     }
+    LinkRow(
+        "Artists and genres you like",
+        "Pick what you listen to. Daily Mixes start from it, and the artists become your favourites.",
+        Icons.Filled.Favorite,
+        Route.TastesPage,
+    )
     SwitchRow(
         "Autoplay radio",
         "When the queue runs out (its last song, a single, or a one-song album), songs like it are added so the music keeps going. " +

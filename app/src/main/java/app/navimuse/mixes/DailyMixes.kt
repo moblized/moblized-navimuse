@@ -38,6 +38,9 @@ import org.json.JSONObject
  */
 object DailyMixes {
     /** How many Daily Mixes Home shows. */
+    /** Mixes kept for what you picked (your artists and genres), even with plenty of plays. */
+    const val LIKED_SLOTS = 2
+
     const val COUNT = 6
 
     /** Album mixes made from album pages that are kept for the day, at most. */
@@ -150,15 +153,16 @@ object DailyMixes {
      * Makes today's mixes, unless they're made already (or [force]). Returns the day's mixes, or
      * null when there's nothing to show yet. Errors (no connection) are thrown; the older mixes stay.
      */
-    suspend fun refresh(api: SubsonicClient, size: Int, force: Boolean = false): Day? = lock.withLock {
+    suspend fun refresh(api: SubsonicClient, size: Int, force: Boolean = false, genres: List<String> = emptyList()): Day? = lock.withLock {
         // An account just switched to: its kept mixes first, so they aren't made again over them.
         settle()
         if (!force && madeToday()) return _day.value
         // Made for whoever is signed in now; if that changes meanwhile, they aren't kept.
         val forFile = file ?: return null
         val frequent = api.albumList(AlbumListType.FREQUENT, 30)
-        val random = if (frequent.distinctBy(::artistOf).size < COUNT) api.albumList(AlbumListType.RANDOM, 30) else emptyList()
-        val albums = pickAlbums(frequent, random)
+        val liked = runCatching { likedAlbums(api, genres) }.getOrDefault(emptyList())
+        val random = if ((frequent + liked).distinctBy(::artistOf).size < COUNT) api.albumList(AlbumListType.RANDOM, 30) else emptyList()
+        val albums = pickAlbums(frequent, random, liked)
         if (albums.isEmpty()) return _day.value
         val turns = Semaphore(AT_ONCE)
         val made = coroutineScope {
@@ -180,9 +184,32 @@ object DailyMixes {
         return Saved(album, (listOf(first) + similar).distinctBy { it.id })
     }
 
-    /** Albums for the day's mixes: most played first, then random ones, one per artist. */
-    fun pickAlbums(frequent: List<Album>, random: List<Album>): List<Album> =
-        (frequent + random).distinctBy { it.id }.distinctBy(::artistOf).take(COUNT)
+    /**
+     * Albums for the day's mixes, one per artist: most played first, then from what you said you
+     * listen to ([liked]: your favourite artists and picked genres), then random ones. What you
+     * picked always gets [LIKED_SLOTS] mixes (more when there are few plays yet, as on a new account).
+     */
+    fun pickAlbums(frequent: List<Album>, random: List<Album>, liked: List<Album> = emptyList()): List<Album> {
+        val plays = frequent.distinctBy { it.id }.distinctBy(::artistOf)
+        val picks = liked.distinctBy { it.id }.distinctBy(::artistOf)
+        val first = plays.take(COUNT - minOf(LIKED_SLOTS, picks.size))
+        return (first + picks + plays + random).distinctBy { it.id }.distinctBy(::artistOf).take(COUNT)
+    }
+
+    /**
+     * Albums from what you listen to: one of each of a few of your favourite artists (on the server,
+     * so every phone knows them) and one from each of a few of your [genres]. Different ones each day.
+     */
+    suspend fun likedAlbums(api: SubsonicClient, genres: List<String>): List<Album> = coroutineScope {
+        val artists = runCatching { api.starred().artists }.getOrDefault(emptyList()).shuffled().take(COUNT)
+        val fromArtists = artists.map { a -> async { runCatching { api.artist(a.id).albums.randomOrNull() }.getOrNull() } }
+        val fromGenres = genres.shuffled().take(COUNT).map { g -> async { runCatching { api.albumsByGenre(g, 30).randomOrNull() }.getOrNull() } }
+        takeTurns(fromArtists.awaitAll().filterNotNull(), fromGenres.awaitAll().filterNotNull())
+    }
+
+    /** [a] and [b] taking turns: a1, b1, a2, b2, … */
+    fun <T> takeTurns(a: List<T>, b: List<T>): List<T> =
+        (0 until maxOf(a.size, b.size)).flatMap { i -> listOfNotNull(a.getOrNull(i), b.getOrNull(i)) }
 
     private fun artistOf(a: Album): String = a.artistId ?: a.artist.lowercase()
 
