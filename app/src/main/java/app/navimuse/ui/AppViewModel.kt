@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Semaphore
 import app.navimuse.net.AlbumListType
 import app.navimuse.net.Genre
+import app.navimuse.mixes.SongRadio
 import app.navimuse.mixes.Tastes
 import android.app.Application
 import android.net.Uri
@@ -699,8 +700,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ?: throw IllegalStateException("Your library has no songs to start a mix from.")
             is MixSeed.FromAlbum -> error("handled above")
         }
-        val similar = Blocklist.allowed(api().similarSongs(first.id, mixSize())).filter { it.id != first.id }
-        val mix = Mix(seed, first, listOf(first) + similar)
+        val picks = SongRadio.picks(api(), first, mixSize())
+        val mix = Mix(seed, first, listOf(first) + picks.songs, picks.note)
         synchronized(mixes) { mixes[seed.key] = mix }
         return mix
     }
@@ -716,15 +717,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun songRadio(song: Song) = action("Starting song radio…") {
         val mix = mix(MixSeed.FromSong(song))
         if (!mix.found) {
-            say("No similar songs came back for \"${song.title}\". Has AudioMuse-AI analysed it yet?")
+            say("No songs came back for \"${song.title}\"'s radio.")
             return@action
         }
         if (playerState.value.current?.song?.id == song.id) {
             _source.value = PlaySource(mix.name, Route.MixPage(mix.seed))
             player.keepPlayingThen(GhostSongs.playable(mix.songs.drop(1)))
-            say("Song radio: songs like \"${song.title}\" play next")
+            say(
+                if (mix.note == null) {
+                    "Song radio: songs like \"${song.title}\" play next"
+                } else {
+                    "Song radio: AudioMuse-AI hasn't analysed \"${song.title}\" yet, so songs by ${song.artist} and others like it play next"
+                },
+            )
         } else {
             playMix(mix)
+            mix.note?.let { say(it) }
         }
     }
 

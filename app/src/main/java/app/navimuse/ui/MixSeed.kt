@@ -32,7 +32,11 @@ sealed interface MixSeed {
 }
 
 /** A made mix: the song it grew from first, then songs that sound like it. */
-data class Mix(val seed: MixSeed, val first: Song, val songs: List<Song>) {
+/**
+ * A mix: [first], then songs like it. [note] says what it's made of when that isn't songs that
+ * sound like it (AudioMuse-AI hasn't analysed the song yet).
+ */
+data class Mix(val seed: MixSeed, val first: Song, val songs: List<Song>, val note: String? = null) {
     /** Shown big on its page: the album or song it starts from. */
     val title: String
         get() = (seed as? MixSeed.FromAlbum)?.album?.name ?: first.title
