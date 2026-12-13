@@ -112,6 +112,15 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
                                 modifier = Modifier.padding(top = 2.dp),
                             )
                         }
+                        mix.note?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 6.dp, start = 16.dp, end = 16.dp),
+                            )
+                        }
                     }
                 }
                 item {
@@ -136,7 +145,7 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
                             loaded.retry()
                         }
                     }
-                    if (!mix.found) EmptyBox("No similar songs came back. Has AudioMuse-AI analysed this song yet?")
+                    if (!mix.found) EmptyBox("No songs came back for this radio. Try New mix in a moment.")
                 }
                 itemsIndexed(mix.songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
                     SongRow(s, onPlay = { vm.playMix(mix, i) }, isCurrent = player.current?.song?.id == s.id)

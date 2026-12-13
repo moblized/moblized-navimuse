@@ -38,6 +38,7 @@ import app.navimuse.net.AlbumListType
 import app.navimuse.net.Song
 import app.navimuse.net.SubsonicClient
 import app.navimuse.mixes.DailyMixes
+import app.navimuse.mixes.SongRadio
 import app.navimuse.watch.WatchNowPlaying
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -371,16 +372,8 @@ class PlaybackService : MediaLibraryService() {
      * like it (AudioMuse-AI's song radio), else its artist's radio, else songs from its genre,
      * else anything from your library, so the music never just stops.
      */
-    private suspend fun autoplayPicks(api: SubsonicClient, seed: Song, size: Int, queued: Set<String>): List<Song> {
-        suspend fun from(source: suspend () -> List<Song>): List<Song> =
-            Blocklist.allowed(runCatching { source() }.getOrDefault(emptyList())).filter { it.id !in queued }.distinctBy { it.id }
-        from { api.similarSongs(seed.id, size) }.let { if (it.isNotEmpty()) return it }
-        seed.artistId?.let { artistId -> from { api.similarSongsByArtist(artistId, size) }.let { if (it.isNotEmpty()) return it } }
-        // The queue's copy of a song doesn't carry its genre: ask for it.
-        val genre = seed.genre ?: runCatching { api.song(seed.id)?.genre }.getOrNull()
-        if (!genre.isNullOrBlank()) from { api.randomSongs(size, genre) }.let { if (it.isNotEmpty()) return it }
-        return from { api.randomSongs(size) }
-    }
+    private suspend fun autoplayPicks(api: SubsonicClient, seed: Song, size: Int, queued: Set<String>): List<Song> =
+        SongRadio.picks(api, seed, size, exclude = queued).songs
 
     /** The queue's indices in the order shuffle plays them. */
     private fun shuffleOrderNow(): List<Int> {
@@ -627,8 +620,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun mix(seed: Song, size: Int): List<MediaItem> {
-        val similar = Blocklist.allowed(runCatching { requireApi().similarSongs(seed.id, size) }.getOrDefault(emptyList()))
-        return (listOf(seed) + similar.filter { it.id != seed.id }).map { it.item() }
+        val similar = runCatching { SongRadio.picks(requireApi(), seed, size).songs }.getOrDefault(emptyList())
+        return (listOf(seed) + similar).map { it.item() }
     }
 
     // --- Android Auto browse tree -----------------------------------------------------------
