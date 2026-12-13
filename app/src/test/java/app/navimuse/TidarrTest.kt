@@ -158,4 +158,30 @@ class TidarrTest {
         assertEquals("US", TidarrApi.country("""{"tiddl_config":{"auth":{"country_code":"EN-x"}}}"""))
         assertEquals("US", TidarrApi.country("nope"))
     }
+
+    @Test
+    fun whyTidarrFailedIsPutInPlainWords() {
+        val esc = "\u001b"
+        val atmos = TidarrApi.failure("${esc}[34mSkipping${esc}[0m ${esc}[90mSong${esc}[0m ${esc}[34mdue to Dolby Atmos filter${esc}[0m none")
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.ATMOS_ONLY, atmos.kind)
+        val drm = TidarrApi.failure("1 validation error for TrackStream\nmanifestMimeType\n  Input should be ...")
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.PROTECTED, drm.kind)
+        val pydantic = TidarrApi.failure("1 validation error for Track\naudioQuality\n  Input should be 'LOW'")
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.UNREADABLE, pydantic.kind)
+        val api = TidarrApi.failure("${esc}[31mAPI Error:${esc}[0m Asset is not ready for playback, 404/4005 (Track: Song)")
+        assertEquals("TIDAL said: Asset is not ready for playback, 404/4005.", api.reason)
+        val error = TidarrApi.failure("${esc}[31mError:${esc}[0m [Errno 28] No space left on device (Track: Song, ID: 1)")
+        assertEquals("Tidarr said: [Errno 28] No space left on device (Track: Song, ID: 1)", error.reason)
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.UNKNOWN, TidarrApi.failure("❌ [TIDDL] Tiddl process exited with code 0)").kind)
+        assertEquals("abc", TidarrApi.outputOf("""{"id":"1","output":"abc"}"""))
+        assertEquals("link", TidarrApi.plainText("${esc}]8;id=1;file:///x${esc}\\link${esc}]8;;${esc}\\"))
+    }
+
+    @Test
+    fun dolbyAtmosOnlyIsKnownBeforeSending() {
+        assertTrue(TidarrApi.facts("""{"id":1,"audioModes":["DOLBY_ATMOS"]}""").atmosOnly)
+        assertFalse(TidarrApi.facts("""{"id":1,"audioModes":["STEREO","DOLBY_ATMOS"]}""").atmosOnly)
+        assertFalse(TidarrApi.facts("""{"id":1}""").atmosOnly)
+        assertTrue(TidarrApi.facts("""{"id":1,"ai":true}""").aiMade)
+    }
 }

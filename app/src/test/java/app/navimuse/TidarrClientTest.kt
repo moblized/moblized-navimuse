@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,6 +44,11 @@ class TidarrClientTest {
                     // TIDAL, through Tidarr's sign-in: 666 is AI-made, and so is a song on album 7.
                     !tidalSignedIn && path.startsWith("/proxy/tidal/") -> MockResponse().setResponseCode(401)
                     path.startsWith("/proxy/tidal/v1/tracks/666?") -> MockResponse().setBody("""{"id":666,"title":"Prompted","ai":true}""")
+                    path.startsWith("/proxy/tidal/v1/tracks/777?") ->
+                        MockResponse().setBody("""{"id":777,"title":"Immersive","ai":false,"audioModes":["DOLBY_ATMOS"]}""")
+                    path == "/api/stream-item-output/42" -> MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody(": hello\n\ndata: {\"id\":\"42\",\"output\":\"\u001b[34mSkipping\u001b[0m Song due to Dolby Atmos filter none\"}\n\n")
                     path.startsWith("/proxy/tidal/v1/tracks/") -> MockResponse().setBody("""{"id":5,"title":"Song","ai":false}""")
                     path.startsWith("/proxy/tidal/v1/albums/7/tracks?") ->
                         MockResponse().setBody("""{"items":[{"id":1,"ai":false},{"id":2,"ai":true}]}""")
@@ -82,6 +88,30 @@ class TidarrClientTest {
         val save = requests.last()
         assertEquals("/api/save", save.path)
         assertEquals("KEY", save.getHeader("X-Api-Key"))
+    }
+
+    @Test
+    fun aSongOnlyInDolbyAtmosIsAskedForInDolbyAtmos() = runBlocking {
+        tidarr(password = null)
+        client("").add(TidarrItem("777", TidarrItem.Kind.TRACK, "Immersive", "Artist"))
+        client("").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist"))
+        val saves = paths().filter { it.path == "/api/save" }.map { org.json.JSONObject(it.body.readUtf8()).getJSONObject("item") }
+        assertEquals("allow", saves[0].getString("atmosFilter"))
+        assertFalse("stereo songs keep Tidarr's own setting", saves[1].has("atmosFilter"))
+    }
+
+    @Test
+    fun theWholeQueueIsAskedFor() = runBlocking {
+        tidarr(password = null)
+        client("").queue()
+        assertEquals("/api/queue/list?limit=10000", server.takeRequest().path)
+    }
+
+    @Test
+    fun whyADownloadFailedIsRead() = runBlocking {
+        tidarr(password = null)
+        val failure = client("").failure("42")
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.ATMOS_ONLY, failure.kind)
     }
 
     @Test
