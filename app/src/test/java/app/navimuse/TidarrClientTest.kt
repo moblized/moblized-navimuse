@@ -157,7 +157,10 @@ class TidarrClientTest {
         tidarr(password = "hunter2")
         assertEquals(mapOf("1" to TidarrStatus.DOWNLOADING), client("hunter2").queue())
         // Tried as a key, then signed in, then asked again with the token.
-        assertEquals(listOf("/api/queue/list", "/api/auth", "/api/queue/list"), (1..3).map { server.takeRequest().path })
+        assertEquals(
+            listOf("/api/queue/list?limit=10000", "/api/auth", "/api/queue/list?limit=10000"),
+            (1..3).map { server.takeRequest().path },
+        )
         // The token is kept: next time it goes straight there.
         client("hunter2").queue()
         assertEquals("Bearer TOKEN", server.takeRequest().getHeader("Authorization"))
