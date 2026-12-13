@@ -52,6 +52,7 @@ import app.navimuse.net.TidalAlbum
 import app.navimuse.net.TidalSearch
 import app.navimuse.net.AiMadeException
 import app.navimuse.net.TidarrClient
+import app.navimuse.net.TidarrFailure
 import app.navimuse.net.TidarrItem
 import app.navimuse.net.TidarrLogin
 import app.navimuse.net.TidarrStatus
@@ -1204,6 +1205,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val tidarrTitles = HashMap<String, String>()
     private var tidarrWatch: Job? = null
 
+    /** What was sent from here, so a download Tidarr skipped for a fixable reason can be sent again. */
+    private val tidarrSent = HashMap<String, TidarrItem>()
+
+    /** Failed downloads already looked into (each once, unless it's sent again). */
+    private val tidarrExplained = HashSet<String>()
+
+    private val _tidarrProblems = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Why Tidarr couldn't download each failed one, by TIDAL id, in plain words. */
+    val tidarrProblems: StateFlow<Map<String, String>> = _tidarrProblems.asStateFlow()
+
     /** Sends a song or album to Tidarr's download queue, then follows it there. */
     fun downloadWithTidarr(item: TidarrItem) {
         val login = app.tidarrLogin.value
@@ -1221,6 +1233,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         tidarrTitles[item.id] = item.title
+        tidarrSent[item.id] = item
+        tidarrExplained.remove(item.id)
+        _tidarrProblems.update { it - item.id }
         _tidarrDownloads.value = _tidarrDownloads.value + (item.id to TidarrStatus.QUEUED)
         viewModelScope.launch {
             try {
@@ -1255,8 +1270,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Quick while something's on its way; slower while only imports wait.
                 delay(if (searching) TIDARR_POLL_MS else TIDARR_SLOW_POLL_MS)
                 val login = app.tidarrLogin.value ?: break
+                val client = TidarrClient(app.http, login)
                 val queue = try {
-                    TidarrClient(app.http, login).queue()
+                    client.queue().toMutableMap()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1264,6 +1280,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val fillIns = ImportFillIns.all.value
                 val forImports = fillIns.map { it.tidalId }.toSet()
+                // Newly failed ones (sent from here, or for an import): why? Some are sent again.
+                if (queue != null) {
+                    val failed = queue.filter { (id, status) ->
+                        status == TidarrStatus.FAILED && id !in tidarrExplained && (id in _tidarrDownloads.value || id in forImports)
+                    }.keys
+                    val lostForImports = ArrayList<String>()
+                    for (id in failed) {
+                        val item = tidarrSent[id] ?: fillIns.firstOrNull { it.tidalId == id }?.let {
+                            TidarrItem(id, TidarrItem.Kind.TRACK, it.wanted.title, it.wanted.artists.joinToString(", "))
+                        }
+                        if (explainFailure(client, id, item)) {
+                            queue[id] = TidarrStatus.QUEUED
+                        } else if (id in forImports) {
+                            lostForImports += id
+                        }
+                    }
+                    if (lostForImports.isNotEmpty()) {
+                        val why = lostForImports.firstNotNullOfOrNull { _tidarrProblems.value[it] } ?: "Open Tidarr to see why."
+                        say(
+                            (if (lostForImports.size == 1) "Tidarr couldn't download a song for your import. " else "Tidarr couldn't download ${lostForImports.size} songs for your imports. ") + why,
+                        )
+                    }
+                }
                 if (queue != null) {
                     val before = _tidarrDownloads.value
                     // Gone from the queue (cleared in Tidarr): left as it was.
@@ -1284,8 +1323,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             else "Downloaded ${names.size} from TIDAL. They show up once Navidrome's scan finishes.",
                         )
                     }
-                    failedNow(before, now).filter { it !in forImports }
-                        .forEach { id -> say("Tidarr couldn't download ${tidarrTitles[id] ?: "it"}. Open Tidarr to see why.") }
+                    failedNow(before, now).filter { it !in forImports }.forEach { id ->
+                        val why = _tidarrProblems.value[id] ?: "Open Tidarr to see why."
+                        say("Tidarr couldn't download ${tidarrTitles[id] ?: "it"}. $why")
+                    }
                 }
                 if (fillIns.isNotEmpty() && System.currentTimeMillis() - lastLook > FILL_IN_LOOK_MS) {
                     lastLook = System.currentTimeMillis()
@@ -1339,6 +1380,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val name = items.first().first.playlistName
             say(if (items.size == 1) "Added \"${items.first().first.wanted.title}\" to \"$name\"" else "Added ${items.size} downloaded songs to \"$name\"")
         }
+    }
+
+    /**
+     * Looks into a download Tidarr couldn't do (once): one TIDAL only gave in Dolby Atmos is sent
+     * again asking for that version (true); otherwise the reason is kept to show.
+     */
+    private suspend fun explainFailure(client: TidarrClient, id: String, item: TidarrItem?): Boolean {
+        tidarrExplained += id
+        val failure = try {
+            client.failure(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TidarrFailure(TidarrFailure.Kind.UNKNOWN, "Open Tidarr to see why.")
+        }
+        if (failure.kind == TidarrFailure.Kind.ATMOS_ONLY && item != null && !item.atmos) {
+            val again = item.copy(atmos = true)
+            val sent = try {
+                client.add(again)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (sent) {
+                tidarrSent[id] = again
+                tidarrExplained -= id
+                if (id in _tidarrDownloads.value) _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
+                return true
+            }
+        }
+        _tidarrProblems.update { it + (id to failure.reason) }
+        return false
     }
 
     private fun failedNow(before: Map<String, TidarrStatus>, now: Map<String, TidarrStatus>): List<String> =
@@ -1474,7 +1549,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val id = w.tidalId ?: continue
             if (id in already) continue
             try {
-                client.add(TidarrItem(id, TidarrItem.Kind.TRACK, w.title, w.artists.joinToString(", ")))
+                val item = TidarrItem(id, TidarrItem.Kind.TRACK, w.title, w.artists.joinToString(", "))
+                client.add(item)
+                tidarrSent[id] = item
+                tidarrExplained -= id
                 added += ImportFillIns.FillIn(id, w, key, name, System.currentTimeMillis(), account = accountKey())
                 tidarrTitles[id] = w.title
                 _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
