@@ -219,6 +219,17 @@ class TidarrClientTest {
     }
 
     @Test
+    fun aSignInWhoseWaitIsCutOffSaysWhy() {
+        tidarr(password = null)
+        // The stream just ends (a proxy closed it): Tidarr stops the sign-in.
+        signInStream = "data: Go to 'https://link.tidal.com/ABCDE' and complete authentication!\n\n"
+        var link: String? = null
+        val e = runCatching { runBlocking { client("").signInToTidal { link = it } } }.exceptionOrNull()
+        assertEquals("https://link.tidal.com/ABCDE", link)
+        assertTrue(e?.message.orEmpty(), e?.message.orEmpty().contains("was cut after"))
+    }
+
+    @Test
     fun aSignInLinkThatRunsOutSaysSo() {
         tidarr(password = null)
         signInStream = "data: Go to 'https://link.tidal.com/ABCDE' and complete authentication!\n\n" +

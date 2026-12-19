@@ -80,7 +80,7 @@ fun TidarrSignInDialog(vm: AppViewModel) {
                     }
                     is TidarrSignIn.Starting -> Waiting("Asking TIDAL for a sign-in link…")
                     is TidarrSignIn.Approve -> {
-                        Text("On TIDAL's page, sign in if it asks, then approve the device. Then come back here.")
+                        Text("On TIDAL's page, sign in if it asks, then approve the device. Be quick: the link only waits about a minute.")
                         SelectionContainer { Text(now.link, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium) }
                         Waiting("Waiting for you to approve it…")
                     }

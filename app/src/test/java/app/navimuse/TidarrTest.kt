@@ -212,4 +212,15 @@ class TidarrTest {
         assertEquals("https://link.tidal.com/ABCDE", TidarrApi.signInLink("Go to 'https://link.tidal.com/ABCDE' and complete authentication!"))
         assertNull(TidarrApi.signInLink("Authenticating... time left: 4:59"))
     }
+
+    @Test
+    fun aSignInCutOffSaysWhy() {
+        val remote = TidarrApi.cutOff(linked = true, seconds = 100, address = "https://tidarr.example.org")
+        assertTrue(remote, remote.contains("cut after 100s"))
+        assertTrue(remote.contains("home address"))
+        val home = TidarrApi.cutOff(linked = true, seconds = 30, address = "http://192.168.0.26:8484")
+        assertTrue(home, home.contains("straight away"))
+        assertFalse(home.contains("home address"))
+        assertTrue(TidarrApi.cutOff(linked = false, seconds = 1, address = "https://x.org").contains("before TIDAL gave a link"))
+    }
 }
