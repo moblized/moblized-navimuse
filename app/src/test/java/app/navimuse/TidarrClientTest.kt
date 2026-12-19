@@ -1,7 +1,5 @@
 package app.navimuse
 
-import app.navimuse.net.AiMadeException
-import app.navimuse.net.TidalSignInNeeded
 import app.navimuse.net.TidarrClient
 import app.navimuse.net.TidarrItem
 import app.navimuse.net.TidarrLogin
@@ -23,14 +21,6 @@ import org.junit.Test
 class TidarrClientTest {
     private val server = MockWebServer()
     private val http = OkHttpClient()
-    private var tidalSignedIn = true
-
-    /** How many more requests TIDAL turns down before it takes Tidarr's sign-in again. */
-    private var tidalRefusals = 0
-
-    /** What a TIDAL refusal says. */
-    private var refusal = """{"status":401,"userMessage":"Authentication required. Please log in to Tidal."}"""
-
     /** Tidarr's settings. */
     private var settings = """{"tiddl_config":{"auth":{"country_code":"se"}}}"""
 
@@ -57,24 +47,9 @@ class TidarrClientTest {
                     path == "/api/settings" -> MockResponse().setBody(settings)
                     path == "/api/token" && request.method == "DELETE" -> MockResponse().setResponseCode(204)
                     path == "/api/run-token" -> MockResponse().setHeader("Content-Type", "text/event-stream").setBody(signInStream)
-                    // TIDAL, through Tidarr's sign-in: 666 is AI-made, and so is a song on album 7.
-                    path.startsWith("/proxy/tidal/") && (!tidalSignedIn || tidalRefusals > 0) -> {
-                        tidalRefusals--
-                        MockResponse().setResponseCode(401).setBody(refusal)
-                    }
-                    path.startsWith("/proxy/tidal/v1/tracks/666?") -> MockResponse().setBody("""{"id":666,"title":"Prompted","ai":true}""")
-                    path.startsWith("/proxy/tidal/v1/tracks/777?") ->
-                        MockResponse().setBody("""{"id":777,"title":"Immersive","ai":false,"audioModes":["DOLBY_ATMOS"]}""")
                     path == "/api/stream-item-output/42" -> MockResponse()
                         .setHeader("Content-Type", "text/event-stream")
                         .setBody(": hello\n\ndata: {\"id\":\"42\",\"output\":\"\u001b[34mSkipping\u001b[0m Song due to Dolby Atmos filter none\"}\n\n")
-                    path.startsWith("/proxy/tidal/v1/tracks/") -> MockResponse().setBody("""{"id":5,"title":"Song","ai":false}""")
-                    path.startsWith("/proxy/tidal/v1/albums/7/tracks?") ->
-                        MockResponse().setBody("""{"items":[{"id":1,"ai":false},{"id":2,"ai":true}]}""")
-                    path.startsWith("/proxy/tidal/v1/albums/") && path.contains("/tracks?") ->
-                        MockResponse().setBody("""{"items":[{"id":1,"ai":false}]}""")
-                    path.startsWith("/proxy/tidal/v1/albums/") -> MockResponse().setBody("""{"id":8,"ai":false}""")
-                    path.startsWith("/proxy/tidal/v1/artists/") -> MockResponse().setBody("""{"id":9,"ai":false}""")
                     else -> MockResponse().setBody("{}")
                 }
             }
@@ -100,23 +75,11 @@ class TidarrClientTest {
     fun theApiKeyWorks() = runBlocking {
         tidarr(password = "hunter2")
         client("KEY").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist"))
+        // Straight to Tidarr: nothing is asked of TIDAL first.
         val requests = paths()
-        assertEquals("/api/settings", requests[0].path)
-        // Asked whether it's AI-made, in the country of Tidarr's TIDAL account.
-        assertTrue(requests[1].path!!.startsWith("/proxy/tidal/v1/tracks/5?countryCode=SE"))
-        val save = requests.last()
-        assertEquals("/api/save", save.path)
-        assertEquals("KEY", save.getHeader("X-Api-Key"))
-    }
-
-    @Test
-    fun aSongOnlyInDolbyAtmosIsAskedForInDolbyAtmos() = runBlocking {
-        tidarr(password = null)
-        client("").add(TidarrItem("777", TidarrItem.Kind.TRACK, "Immersive", "Artist"))
-        client("").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist"))
-        val saves = paths().filter { it.path == "/api/save" }.map { org.json.JSONObject(it.body.readUtf8()).getJSONObject("item") }
-        assertEquals("allow", saves[0].getString("atmosFilter"))
-        assertFalse("stereo songs keep Tidarr's own setting", saves[1].has("atmosFilter"))
+        assertEquals(listOf("/api/save"), requests.map { it.path })
+        assertEquals("KEY", requests[0].getHeader("X-Api-Key"))
+        assertTrue(requests.none { it.path.orEmpty().startsWith("/proxy/") })
     }
 
     @Test
@@ -131,76 +94,6 @@ class TidarrClientTest {
         tidarr(password = null)
         val failure = client("").failure("42")
         assertEquals(app.navimuse.net.TidarrFailure.Kind.ATMOS_ONLY, failure.kind)
-    }
-
-    @Test
-    fun anAiMadeSongIsNeverSent() {
-        tidarr(password = null)
-        val e = runCatching { runBlocking { client("").add(TidarrItem("666", TidarrItem.Kind.TRACK, "Prompted", "Nobody")) } }.exceptionOrNull()
-        assertTrue(e is AiMadeException)
-        assertTrue(paths().none { it.path == "/api/save" })
-    }
-
-    @Test
-    fun anAlbumWithAnAiMadeSongIsNeverSent() {
-        tidarr(password = null)
-        val e = runCatching { runBlocking { client("").add(TidarrItem("7", TidarrItem.Kind.ALBUM, "Half Real", "Someone")) } }.exceptionOrNull()
-        assertTrue(e is AiMadeException)
-        assertTrue(paths().none { it.path == "/api/save" })
-    }
-
-    @Test
-    fun albumsAndArtistsThatArentAiMadeAreSent() = runBlocking {
-        tidarr(password = null)
-        client("").add(TidarrItem("8", TidarrItem.Kind.ALBUM, "Real", "Band"))
-        client("").add(TidarrItem("9", TidarrItem.Kind.ARTIST, "Band", "Band"))
-        val sent = paths()
-        assertTrue(sent.any { it.path!!.startsWith("/proxy/tidal/v1/albums/8/tracks?") && it.path!!.contains("limit=100") })
-        assertTrue(sent.any { it.path!!.startsWith("/proxy/tidal/v1/artists/9?") })
-        assertEquals(2, sent.count { it.path == "/api/save" })
-    }
-
-    @Test
-    fun withoutATidalSignInNothingIsSentAndItSaysSo() {
-        tidarr(password = null)
-        tidalSignedIn = false
-        val e = runCatching { runBlocking { client("").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist")) } }.exceptionOrNull()
-        assertTrue(e.toString(), e is TidalSignInNeeded)
-        assertEquals("Tidarr isn't signed in to TIDAL.", (e as TidalSignInNeeded).reason)
-        val asked = paths().map { it.path.orEmpty() }
-        assertTrue(asked.none { it == "/api/save" })
-        // Asked twice, with Tidarr's settings read in between (that reloads its sign-in).
-        assertEquals(2, asked.count { it.startsWith("/proxy/tidal/") })
-        assertEquals("/api/settings", asked[asked.indexOfFirst { it.startsWith("/proxy/tidal/") } + 1])
-    }
-
-    @Test
-    fun aSignInTidarrHadOnlyInMemoryIsReloaded() = runBlocking {
-        tidarr(password = null)
-        tidalRefusals = 1
-        client("").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist"))
-        assertEquals(1, paths().count { it.path == "/api/save" })
-    }
-
-    @Test
-    fun aSignInTidalStoppedTakingSaysSo() {
-        tidarr(password = null)
-        tidalSignedIn = false
-        refusal = """{"status":401,"subStatus":11003,"userMessage":"The token has expired. (Expired on time)"}"""
-        settings = """{"noToken":false,"tiddl_config":{"auth":{"token":"t","expires_at":1000,"country_code":"US"}}}"""
-        val e = runCatching { runBlocking { client("").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist")) } }.exceptionOrNull()
-        assertEquals("Tidarr's TIDAL sign-in ran out and couldn't be renewed.", (e as TidalSignInNeeded).reason)
-    }
-
-    @Test
-    fun somethingInFrontOfTidarrIsntCalledASignInProblem() {
-        tidarr(password = null)
-        tidalSignedIn = false
-        refusal = "<html><body>Please log in</body></html>"
-        val e = runCatching { runBlocking { client("").add(TidarrItem("5", TidarrItem.Kind.TRACK, "Song", "Artist")) } }.exceptionOrNull()
-        assertTrue(e !is TidalSignInNeeded)
-        assertTrue(e?.message.orEmpty(), e?.message.orEmpty().contains("Something in front of Tidarr"))
-        assertTrue(paths().none { it.path == "/api/save" })
     }
 
     @Test

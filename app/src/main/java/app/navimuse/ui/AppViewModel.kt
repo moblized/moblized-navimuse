@@ -50,8 +50,6 @@ import app.navimuse.net.TidalLinks
 import app.navimuse.net.TidalLogin
 import app.navimuse.net.TidalAlbum
 import app.navimuse.net.TidalSearch
-import app.navimuse.net.AiMadeException
-import app.navimuse.net.TidalSignInNeeded
 import app.navimuse.net.TidarrClient
 import app.navimuse.net.TidarrFailure
 import app.navimuse.net.TidarrItem
@@ -1224,10 +1222,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             say("Add your Tidarr in Settings → Tidarr first.")
             return
         }
-        if (_tidarrDownloads.value[item.id] == TidarrStatus.AI_MADE) {
-            say("TIDAL marks ${item.title} as AI-made, so it isn't downloaded.")
-            return
-        }
         // Sent already: not twice.
         if (_tidarrDownloads.value[item.id].let { it != null && it != TidarrStatus.FAILED }) {
             say("${item.title} is in Tidarr already")
@@ -1245,15 +1239,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 watchTidarr()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: AiMadeException) {
-                // Marked, so it shows as AI-made instead of a download button.
-                _tidarrDownloads.value = _tidarrDownloads.value + (item.id to TidarrStatus.AI_MADE)
-                say(friendly(e))
-            } catch (e: TidalSignInNeeded) {
-                // Sent once Tidarr is signed in to TIDAL again (offered right away).
-                _tidarrDownloads.value = _tidarrDownloads.value - item.id
-                waitingForTidal[item.id] = item
-                _tidarrSignIn.value = TidarrSignIn.Needed(e.reason)
             } catch (e: Exception) {
                 _tidarrDownloads.value = _tidarrDownloads.value - item.id
                 say(friendly(e))
@@ -1301,6 +1286,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val waiting = waitingForTidal.values.toList()
                 waitingForTidal.clear()
                 _tidarrSignIn.value = TidarrSignIn.Done(waiting.size)
+                // They were shown as still on their way: sent again for real now.
+                _tidarrDownloads.value = _tidarrDownloads.value - waiting.map { it.id }.toSet()
                 waiting.forEach { downloadWithTidarr(it) }
             } catch (e: CancellationException) {
                 throw e
@@ -1358,6 +1345,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             lostForImports += id
                         }
                     }
+                    // Waiting for Tidarr's TIDAL sign-in: still on its way, not given up on.
+                    waitingForTidal.keys.forEach { if (queue[it] == TidarrStatus.FAILED) queue[it] = TidarrStatus.QUEUED }
                     if (lostForImports.isNotEmpty()) {
                         val why = lostForImports.firstNotNullOfOrNull { _tidarrProblems.value[it] } ?: "Open Tidarr to see why."
                         say(
@@ -1368,7 +1357,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (queue != null) {
                     val before = _tidarrDownloads.value
                     // Gone from the queue (cleared in Tidarr): left as it was.
-                    val now = before.mapValues { (id, status) -> if (status == TidarrStatus.AI_MADE) status else queue[id] ?: status }
+                    val now = before.mapValues { (id, status) -> queue[id] ?: status }
                     _tidarrDownloads.value = now
                     val done = now.filter { (id, status) -> status == TidarrStatus.FINISHED && before[id] != TidarrStatus.FINISHED }.keys
                     val importDone = fillIns.any { it.songId == null && queue[it.tidalId] == TidarrStatus.FINISHED }
@@ -1446,7 +1435,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Looks into a download Tidarr couldn't do (once): one TIDAL only gave in Dolby Atmos is sent
-     * again asking for that version (true); otherwise the reason is kept to show.
+     * again asking for that version, and one that failed for Tidarr's TIDAL sign-in waits for it to
+     * be signed in again (both true: still on its way); otherwise the reason is kept to show.
      */
     private suspend fun explainFailure(client: TidarrClient, id: String, item: TidarrItem?): Boolean {
         tidarrExplained += id
@@ -1471,6 +1461,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 tidarrSent[id] = again
                 tidarrExplained -= id
                 if (id in _tidarrDownloads.value) _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
+                return true
+            }
+        }
+        if (failure.kind == TidarrFailure.Kind.SIGN_IN) {
+            // Waits, and is sent again once Tidarr is signed in to TIDAL again (offered right away).
+            if (_tidarrSignIn.value == null) _tidarrSignIn.value = TidarrSignIn.Needed(failure.reason)
+            if (item != null) {
+                waitingForTidal[id] = item
                 return true
             }
         }
@@ -1503,8 +1501,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Missing songs from a TIDAL import sent to Tidarr: [sent] of them; [left] not, because of [problem]. */
-    /** Songs sent to Tidarr; [left] not sent ([problem] says why); [aiMade] not sent because TIDAL marks them AI-made. */
-    data class TidarrSend(val sent: Int, val left: Int, val problem: String? = null, val aiMade: Int = 0)
+    /** Songs sent to Tidarr; [left] not sent ([problem] says why). */
+    data class TidarrSend(val sent: Int, val left: Int, val problem: String? = null)
 
     private val imports = HashMap<String, ImportSource>()
 
@@ -1605,7 +1603,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val client = TidarrClient(app.http, login)
         val added = ArrayList<ImportFillIns.FillIn>()
         var failed = 0
-        var aiMade = 0
         var problem: String? = null
         for (w in fetch) {
             val id = w.tidalId ?: continue
@@ -1620,16 +1617,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.QUEUED)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: AiMadeException) {
-                // Never downloaded, and not waited for.
-                aiMade++
-                _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.AI_MADE)
-            } catch (e: TidalSignInNeeded) {
-                // None of them can go until Tidarr is signed in to TIDAL again: offered right away.
-                failed = fetch.size - added.size - aiMade
-                problem = "${e.reason} Sign Tidarr in to TIDAL again, then send them again."
-                _tidarrSignIn.value = TidarrSignIn.Needed(e.reason)
-                break
             } catch (e: Exception) {
                 failed++
                 problem = friendly(e)
@@ -1640,8 +1627,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ImportFillIns.add(added)
         if (added.isNotEmpty()) watchTidarr()
         val sent = already.size + added.size
-        val left = fetch.size - sent - aiMade
-        return TidarrSend(sent, left, problem.takeIf { left > 0 }, aiMade)
+        val left = fetch.size - sent
+        return TidarrSend(sent, left, problem.takeIf { left > 0 })
     }
 
     /**

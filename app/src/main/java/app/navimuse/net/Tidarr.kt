@@ -29,67 +29,40 @@ data class TidarrItem(val id: String, val kind: Kind, val title: String, val art
     val url: String get() = "https://listen.tidal.com/${kind.type}/$id"
 }
 
-/**
- * Where a download is in Tidarr's queue. [AI_MADE]: never sent, because TIDAL marks it as
- * AI-made (the app's own, not Tidarr's).
- */
-enum class TidarrStatus { QUEUED, DOWNLOADING, PROCESSING, FINISHED, FAILED, AI_MADE }
-
-/** What TIDAL says about something before it's sent: AI-made, or only in Dolby Atmos. */
-data class TidalFacts(val aiMade: Boolean, val atmosOnly: Boolean)
+/** Where a download is in Tidarr's queue. */
+enum class TidarrStatus { QUEUED, DOWNLOADING, PROCESSING, FINISHED, FAILED }
 
 /**
  * Why Tidarr couldn't download something, read from its console output: [reason] in plain words,
- * and [kind], so the ones the app can fix (only in Dolby Atmos) are sent again the right way.
+ * and [kind], so the ones the app can fix are: one only in Dolby Atmos is sent again asking for
+ * that, and a TIDAL sign-in that stopped working is offered to be signed in again.
  */
 data class TidarrFailure(val kind: Kind, val reason: String) {
-    enum class Kind { ATMOS_ONLY, PROTECTED, UNREADABLE, ERROR, UNKNOWN }
+    enum class Kind { ATMOS_ONLY, SIGN_IN, PROTECTED, UNREADABLE, ERROR, UNKNOWN }
 }
-
-/**
- * Tidarr's TIDAL sign-in no longer works (TIDAL turned it down, or Tidarr has none), so nothing
- * can be checked or downloaded until Tidarr is signed in to TIDAL again ([TidarrClient.signInToTidal]).
- */
-class TidalSignInNeeded(val reason: String) : IOException(reason)
-
-/** TIDAL (or Tidarr for it) said 401 through Tidarr's TIDAL connection; [body] says which. */
-private class TidalRefused(val body: String) : IOException("TIDAL turned down Tidarr's sign-in.")
-
-/** Thrown instead of sending something TIDAL marks as AI-made: it's never downloaded. */
-class AiMadeException(val title: String) : IOException("TIDAL marks $title as AI-made, so it isn't downloaded.")
 
 /**
  * Talks to Tidarr, to add downloads and read its queue: it never removes anything or changes
  * Tidarr's settings. Its TIDAL sign-in is only touched when you ask NaviMuse to sign Tidarr in to
  * TIDAL again ([signInToTidal]). Tidarr saves into your music folder; Navidrome picks new songs up
  * when it scans.
- *
- * Nothing AI-made is ever added: before each download, TIDAL is asked (through Tidarr's own
- * TIDAL sign-in) whether it marks the song, the album or any song on it, or the artist as
- * AI-made. If it does, or the answer can't be had, nothing is sent.
  */
 class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogin) {
 
     private fun url(path: String) = (login.baseUrl.trimEnd('/') + path).toHttpUrlOrNull()
         ?: throw IOException("That Tidarr address doesn't look right.")
 
-    /**
-     * [tidal]: a request passed on to TIDAL by Tidarr, where 401 means Tidarr's TIDAL sign-in ran
-     * out (Tidarr itself refuses with 403).
-     */
-    private class Answer(val code: Int, val body: String, val tidal: Boolean = false) {
-        val denied get() = code == 403 || (code == 401 && !tidal)
+    private class Answer(val code: Int, val body: String) {
+        val denied get() = code == 401 || code == 403
     }
 
-    private fun execute(request: Request.Builder, tidal: Boolean = false): Answer = try {
-        http.newCall(request.build()).execute().use { Answer(it.code, it.body?.string().orEmpty(), tidal) }
+    private fun execute(request: Request.Builder): Answer = try {
+        http.newCall(request.build()).execute().use { Answer(it.code, it.body?.string().orEmpty()) }
     } catch (e: IOException) {
         throw IOException("Can't reach Tidarr at ${login.baseUrl}. Is it running, and is the address right?", e)
     }
 
     private fun Answer.text(): String {
-        if (tidal && code == 401) throw TidalRefused(body)
-        if (tidal && code !in 200..299) throw IOException("TIDAL answered HTTP $code through Tidarr.")
         if (code !in 200..299) throw IOException("Tidarr answered HTTP $code.")
         return body
     }
@@ -98,20 +71,20 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
      * Sends [request], signed in the way this Tidarr takes: with nothing (no password set), the
      * API key, or a sign-in token from its password (kept until Tidarr stops taking it).
      */
-    private suspend fun send(tidal: Boolean = false, request: () -> Request.Builder): String = withContext(Dispatchers.IO) {
+    private suspend fun send(request: () -> Request.Builder): String = withContext(Dispatchers.IO) {
         val secret = login.apiKey.trim()
         tokens[login]?.let { token ->
-            val r = execute(request().header("Authorization", "Bearer $token"), tidal)
+            val r = execute(request().header("Authorization", "Bearer $token"))
             if (!r.denied) return@withContext r.text()
             tokens.remove(login)
         }
-        val r = execute(if (secret.isEmpty()) request() else request().header("X-Api-Key", secret), tidal)
+        val r = execute(if (secret.isEmpty()) request() else request().header("X-Api-Key", secret))
         if (!r.denied) return@withContext r.text()
         if (secret.isEmpty()) throw IOException("Tidarr has a password. Enter it, or Tidarr's API key, in Settings → Tidarr.")
         // Not an API key: maybe it's the password.
         val token = signIn(secret) ?: throw IOException("Tidarr didn't accept that password or API key.")
         tokens[login] = token
-        val again = execute(request().header("Authorization", "Bearer $token"), tidal)
+        val again = execute(request().header("Authorization", "Bearer $token"))
         if (again.denied) throw IOException("Tidarr didn't accept that password or API key.")
         again.text()
     }
@@ -130,80 +103,18 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
     }
 
     /**
-     * Adds [item] to Tidarr's download queue, unless TIDAL marks it as AI-made ([AiMadeException]).
-     * When that can't be checked, it isn't sent either.
+     * Adds [item] to Tidarr's download queue. Songs TIDAL only gives in Dolby Atmos fail the first
+     * time (Tidarr skips Dolby Atmos unless told) and are sent again asking for it.
      */
     suspend fun add(item: TidarrItem) {
-        val facts = try {
-            facts(item)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: TidalSignInNeeded) {
-            throw e
-        } catch (e: Exception) {
-            throw IOException("Couldn't check with TIDAL whether ${item.title} is AI-made, so it wasn't sent. ${e.message.orEmpty()}".trim(), e)
-        }
-        if (facts.aiMade) throw AiMadeException(item.title)
-        // TIDAL has it only in Dolby Atmos: ask for that, or Tidarr skips it and calls it failed.
-        val sent = if (facts.atmosOnly) item.copy(atmos = true) else item
-        send { Request.Builder().url(url("/api/save")).post(TidarrApi.saveBody(sent).toString().toRequestBody(JSON)) }
+        send { Request.Builder().url(url("/api/save")).post(TidarrApi.saveBody(item).toString().toRequestBody(JSON)) }
     }
-
-    /**
-     * Whether TIDAL marks [item] as AI-made: the song; the album or any song on it; or the artist.
-     * TIDAL's apps show these with an "AI" badge. Asked through Tidarr, with its TIDAL sign-in.
-     */
-    suspend fun isAiMade(item: TidarrItem): Boolean = facts(item).aiMade
-
-    /**
-     * What TIDAL says about [item] that decides how (and whether) it's sent: AI-made, only in Dolby
-     * Atmos. When TIDAL turns Tidarr's sign-in down, Tidarr's settings are read (which loads its
-     * sign-in from disk, renewed or not) and it's asked once more; then it's [TidalSignInNeeded],
-     * or another error when something else answered.
-     */
-    private suspend fun facts(item: TidarrItem): TidalFacts = try {
-        factsOnce(item)
-    } catch (e: TidalRefused) {
-        countries.remove(login)
-        val session = runCatching { tidalSession() }.getOrNull()
-        try {
-            factsOnce(item)
-        } catch (again: TidalRefused) {
-            throw TidarrApi.signInProblem(again.body, session)
-        }
-    }
-
-    private suspend fun factsOnce(item: TidarrItem): TidalFacts {
-        val country = country()
-        suspend fun tidal(vararg path: String, limit: Int? = null): String {
-            val u = url("/proxy/tidal/v1").newBuilder().apply {
-                path.forEach { addPathSegment(it) }
-                addQueryParameter("countryCode", country)
-                addQueryParameter("deviceType", "BROWSER")
-                addQueryParameter("locale", "en_US")
-                limit?.let { addQueryParameter("limit", it.toString()) }
-            }.build()
-            return send(tidal = true) { Request.Builder().url(u).get() }
-        }
-        return when (item.kind) {
-            TidarrItem.Kind.TRACK -> TidarrApi.facts(tidal("tracks", item.id))
-            TidarrItem.Kind.ALBUM -> {
-                val album = TidarrApi.facts(tidal("albums", item.id))
-                if (album.aiMade) album else album.copy(aiMade = TidarrApi.anyAiMade(tidal("albums", item.id, "tracks", limit = 100)))
-            }
-            TidarrItem.Kind.ARTIST -> TidalFacts(TidarrApi.aiMade(tidal("artists", item.id)), atmosOnly = false)
-        }
-    }
-
-    /** The country Tidarr's TIDAL account is in (TIDAL's answers depend on it); asked once. */
-    private suspend fun country(): String =
-        countries[login] ?: TidarrApi.country(settings()).also { countries[login] = it }
 
     /** Tidarr's settings (reading them also makes Tidarr load its TIDAL sign-in from disk again). */
     private suspend fun settings(): String = send { Request.Builder().url(url("/api/settings")).get() }
 
     /** Tidarr's TIDAL sign-in as its settings say. */
-    suspend fun tidalSession(): TidarrApi.Session = TidarrApi.session(settings().also { countries[login] = TidarrApi.country(it) })
+    suspend fun tidalSession(): TidarrApi.Session = TidarrApi.session(settings())
 
     /**
      * Signs Tidarr in to TIDAL again, the way Tidarr's own settings do: the sign-in that no longer
@@ -302,9 +213,6 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
 
         /** Sign-in tokens from a Tidarr's password, by login. */
         private val tokens = java.util.concurrent.ConcurrentHashMap<TidarrLogin, String>()
-
-        /** The country of each Tidarr's TIDAL account, by login. */
-        private val countries = java.util.concurrent.ConcurrentHashMap<TidarrLogin, String>()
     }
 }
 
@@ -341,11 +249,6 @@ object TidarrApi {
         return out
     }
 
-    /** The country code in Tidarr's settings (tiddl_config.auth.country_code); "US" when it has none. */
-    fun country(json: String): String =
-        runCatching { JSONObject(json).optJSONObject("tiddl_config")?.optJSONObject("auth")?.optString("country_code") }
-            .getOrNull()?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } } ?: "US"
-
     /** Tidarr's TIDAL sign-in: whether it has one, and when it runs out (seconds since 1970). */
     data class Session(val signedIn: Boolean, val expiresAt: Long?)
 
@@ -356,28 +259,6 @@ object TidarrApi {
         val signedIn = !o.optBoolean("noToken", token.isEmpty())
         val expires = auth?.optLong("expires_at", 0L)?.takeIf { it > 0 }
         return Session(signedIn, expires)
-    }
-
-    /**
-     * Why TIDAL said 401 through Tidarr, from its answer ([body]) and Tidarr's [session]:
-     * [TidalSignInNeeded] when it's Tidarr's TIDAL sign-in; otherwise something in front of Tidarr
-     * answered (a login page or proxy), which signing in again wouldn't fix.
-     */
-    fun signInProblem(body: String, session: Session?, now: Long = System.currentTimeMillis() / 1000): IOException {
-        val o = runCatching { JSONObject(body.trim()) }.getOrNull()
-        val said = o?.optString("userMessage")?.takeIf { it.isNotBlank() }
-        return when {
-            o == null -> IOException(
-                "Something in front of Tidarr (a login page or proxy) answered instead of TIDAL. Let /proxy/tidal through to Tidarr, as /api is.",
-            )
-            session?.signedIn == false || said?.contains("log in to Tidal", ignoreCase = true) == true ->
-                TidalSignInNeeded("Tidarr isn't signed in to TIDAL.")
-            session?.expiresAt?.let { it < now } == true ->
-                TidalSignInNeeded("Tidarr's TIDAL sign-in ran out and couldn't be renewed.")
-            else -> TidalSignInNeeded(
-                "TIDAL stopped taking Tidarr's sign-in" + (said?.let { " (\"${it.trimEnd('.')}\")" } ?: "") + ".",
-            )
-        }
     }
 
     /**
@@ -402,14 +283,6 @@ object TidarrApi {
     fun signInLink(text: String): String? =
         Regex("https?://(?:link\\.tidal\\.com|[a-z.]*tidal\\.com/(?:link|device))[^\\s'\"]*", RegexOption.IGNORE_CASE).find(text)?.value
 
-    /** What TIDAL's answer for a song or album says: AI-made, and only in Dolby Atmos (no stereo). */
-    fun facts(json: String): TidalFacts {
-        val ai = aiMade(json)
-        val modes = JSONObject(json).optJSONArray("audioModes")
-        val list = if (modes == null) emptyList() else (0 until modes.length()).map { modes.optString(it) }
-        return TidalFacts(ai, atmosOnly = list.isNotEmpty() && "STEREO" !in list && "DOLBY_ATMOS" in list)
-    }
-
     /** The console output in one of Tidarr's output messages ({"id": …, "output": "…"}). */
     fun outputOf(data: String): String = runCatching { JSONObject(data).optString("output") }.getOrDefault("")
 
@@ -417,6 +290,8 @@ object TidarrApi {
 
     /** [text] without terminal colours and links. */
     fun plainText(text: String): String = text.replace(ansi, "")
+
+    private val signInRefused = Regex("(?i)\\b401/11\\d{3}\\b|token has expired|token (?:is )?invalid")
 
     /** Why a download failed, from Tidarr's console output for it (tiddl's lines). */
     fun failure(output: String): TidarrFailure {
@@ -429,6 +304,10 @@ object TidarrApi {
                 TidarrFailure.Kind.ATMOS_ONLY,
                 "TIDAL only gave the Dolby Atmos version, and Tidarr is set to skip Dolby Atmos.",
             )
+            // tiddl with no sign-in, or TIDAL turning it down (401 with an 11xxx code is about the sign-in;
+            // 401/4005 is a song that isn't ready, which signing in wouldn't fix).
+            "Not logged in" in text || signInRefused.containsMatchIn(text) ->
+                TidarrFailure(TidarrFailure.Kind.SIGN_IN, "Tidarr isn't signed in to TIDAL any more.")
             "manifestMimeType" in text -> TidarrFailure(
                 TidarrFailure.Kind.PROTECTED,
                 "TIDAL sent Tidarr a protected stream it can't read. In Tidarr's settings, sign out of TIDAL and sign in again.",
@@ -442,26 +321,6 @@ object TidarrApi {
                 ?.substringAfter("Error:")?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { TidarrFailure(TidarrFailure.Kind.ERROR, "Tidarr said: ${it.take(200)}") }
                 ?: TidarrFailure(TidarrFailure.Kind.UNKNOWN, "Open Tidarr to see why.")
-        }
-    }
-
-    /**
-     * Whether a TIDAL song, album or artist (its v1 answer) is marked AI-made: {"id": …, "ai": true}.
-     * An answer that isn't one of those is an error, so nothing is sent on a guess.
-     */
-    fun aiMade(json: String): Boolean {
-        val o = runCatching { JSONObject(json) }.getOrNull()
-        if (o == null || !o.has("id")) throw IOException("TIDAL's answer didn't look right.")
-        return o.optBoolean("ai", false)
-    }
-
-    /** Whether any song in a TIDAL list ({"items": [song…]} or [{"item": song}…]) is marked AI-made. */
-    fun anyAiMade(json: String): Boolean {
-        val items = runCatching { JSONObject(json).optJSONArray("items") }.getOrNull()
-            ?: throw IOException("TIDAL's answer didn't look right.")
-        return (0 until items.length()).any { i ->
-            val o = items.optJSONObject(i) ?: return@any false
-            (o.optJSONObject("item") ?: o).optBoolean("ai", false)
         }
     }
 
