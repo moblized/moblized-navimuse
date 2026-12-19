@@ -184,4 +184,32 @@ class TidarrTest {
         assertFalse(TidarrApi.facts("""{"id":1}""").atmosOnly)
         assertTrue(TidarrApi.facts("""{"id":1,"ai":true}""").aiMade)
     }
+
+    @Test
+    fun tidarrsTidalSignInIsRead() {
+        val signedIn = TidarrApi.session("""{"noToken":false,"tiddl_config":{"auth":{"token":"t","expires_at":1800000000}}}""")
+        assertTrue(signedIn.signedIn)
+        assertEquals(1800000000L, signedIn.expiresAt)
+        assertFalse(TidarrApi.session("""{"noToken":true}""").signedIn)
+        assertFalse("an old Tidarr without noToken, and no token", TidarrApi.session("""{"tiddl_config":{"auth":{}}}""").signedIn)
+        assertFalse(TidarrApi.session("nope").signedIn)
+    }
+
+    @Test
+    fun aTidalRefusalIsToldApart() {
+        val none = TidarrApi.signInProblem("""{"status":401,"userMessage":"Authentication required. Please log in to Tidal."}""", null)
+        assertEquals("Tidarr isn't signed in to TIDAL.", (none as app.navimuse.net.TidalSignInNeeded).reason)
+        val old = TidarrApi.signInProblem("""{"status":401,"subStatus":11003,"userMessage":"The token has expired."}""", TidarrApi.Session(true, 100), now = 200)
+        assertEquals("Tidarr's TIDAL sign-in ran out and couldn't be renewed.", (old as app.navimuse.net.TidalSignInNeeded).reason)
+        val revoked = TidarrApi.signInProblem("""{"status":401,"subStatus":11002,"userMessage":"Token is invalid."}""", TidarrApi.Session(true, 300), now = 200)
+        assertEquals("TIDAL stopped taking Tidarr's sign-in (\"Token is invalid\").", (revoked as app.navimuse.net.TidalSignInNeeded).reason)
+        val proxy = TidarrApi.signInProblem("<html>401 Authorization Required</html>", TidarrApi.Session(true, 300), now = 200)
+        assertFalse(proxy is app.navimuse.net.TidalSignInNeeded)
+    }
+
+    @Test
+    fun theTidalSignInLinkIsFound() {
+        assertEquals("https://link.tidal.com/ABCDE", TidarrApi.signInLink("Go to 'https://link.tidal.com/ABCDE' and complete authentication!"))
+        assertNull(TidarrApi.signInLink("Authenticating... time left: 4:59"))
+    }
 }

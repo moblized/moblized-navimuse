@@ -1007,6 +1007,9 @@ private fun TidarrSettings(vm: AppViewModel) {
             ) { Text("Save") }
             if (current != null) OutlinedButton(onClick = { vm.saveTidarr(null) }) { Text("Remove") }
         }
+        if (current != null) {
+            TextButton(onClick = { vm.askTidarrSignIn() }) { Text("Sign Tidarr in to TIDAL again") }
+        }
         Spacer(Modifier.height(8.dp))
     }
 }

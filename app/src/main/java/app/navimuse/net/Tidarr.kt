@@ -2,6 +2,7 @@ package app.navimuse.net
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -45,13 +46,23 @@ data class TidarrFailure(val kind: Kind, val reason: String) {
     enum class Kind { ATMOS_ONLY, PROTECTED, UNREADABLE, ERROR, UNKNOWN }
 }
 
+/**
+ * Tidarr's TIDAL sign-in no longer works (TIDAL turned it down, or Tidarr has none), so nothing
+ * can be checked or downloaded until Tidarr is signed in to TIDAL again ([TidarrClient.signInToTidal]).
+ */
+class TidalSignInNeeded(val reason: String) : IOException(reason)
+
+/** TIDAL (or Tidarr for it) said 401 through Tidarr's TIDAL connection; [body] says which. */
+private class TidalRefused(val body: String) : IOException("TIDAL turned down Tidarr's sign-in.")
+
 /** Thrown instead of sending something TIDAL marks as AI-made: it's never downloaded. */
 class AiMadeException(val title: String) : IOException("TIDAL marks $title as AI-made, so it isn't downloaded.")
 
 /**
- * Talks to Tidarr, and only to add downloads and read its queue: it never removes anything,
- * changes Tidarr's settings or touches its TIDAL sign-in. Tidarr saves into your music folder;
- * Navidrome picks new songs up when it scans.
+ * Talks to Tidarr, to add downloads and read its queue: it never removes anything or changes
+ * Tidarr's settings. Its TIDAL sign-in is only touched when you ask NaviMuse to sign Tidarr in to
+ * TIDAL again ([signInToTidal]). Tidarr saves into your music folder; Navidrome picks new songs up
+ * when it scans.
  *
  * Nothing AI-made is ever added: before each download, TIDAL is asked (through Tidarr's own
  * TIDAL sign-in) whether it marks the song, the album or any song on it, or the artist as
@@ -77,7 +88,7 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
     }
 
     private fun Answer.text(): String {
-        if (tidal && code == 401) throw IOException("Tidarr isn't signed in to TIDAL any more. Sign in again in Tidarr's settings.")
+        if (tidal && code == 401) throw TidalRefused(body)
         if (tidal && code !in 200..299) throw IOException("TIDAL answered HTTP $code through Tidarr.")
         if (code !in 200..299) throw IOException("Tidarr answered HTTP $code.")
         return body
@@ -127,6 +138,8 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
             facts(item)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: TidalSignInNeeded) {
+            throw e
         } catch (e: Exception) {
             throw IOException("Couldn't check with TIDAL whether ${item.title} is AI-made, so it wasn't sent. ${e.message.orEmpty()}".trim(), e)
         }
@@ -142,8 +155,25 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
      */
     suspend fun isAiMade(item: TidarrItem): Boolean = facts(item).aiMade
 
-    /** What TIDAL says about [item] that decides how (and whether) it's sent: AI-made, only in Dolby Atmos. */
-    private suspend fun facts(item: TidarrItem): TidalFacts {
+    /**
+     * What TIDAL says about [item] that decides how (and whether) it's sent: AI-made, only in Dolby
+     * Atmos. When TIDAL turns Tidarr's sign-in down, Tidarr's settings are read (which loads its
+     * sign-in from disk, renewed or not) and it's asked once more; then it's [TidalSignInNeeded],
+     * or another error when something else answered.
+     */
+    private suspend fun facts(item: TidarrItem): TidalFacts = try {
+        factsOnce(item)
+    } catch (e: TidalRefused) {
+        countries.remove(login)
+        val session = runCatching { tidalSession() }.getOrNull()
+        try {
+            factsOnce(item)
+        } catch (again: TidalRefused) {
+            throw TidarrApi.signInProblem(again.body, session)
+        }
+    }
+
+    private suspend fun factsOnce(item: TidarrItem): TidalFacts {
         val country = country()
         suspend fun tidal(vararg path: String, limit: Int? = null): String {
             val u = url("/proxy/tidal/v1").newBuilder().apply {
@@ -167,7 +197,71 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
 
     /** The country Tidarr's TIDAL account is in (TIDAL's answers depend on it); asked once. */
     private suspend fun country(): String =
-        countries[login] ?: TidarrApi.country(send { Request.Builder().url(url("/api/settings")).get() }).also { countries[login] = it }
+        countries[login] ?: TidarrApi.country(settings()).also { countries[login] = it }
+
+    /** Tidarr's settings (reading them also makes Tidarr load its TIDAL sign-in from disk again). */
+    private suspend fun settings(): String = send { Request.Builder().url(url("/api/settings")).get() }
+
+    /** Tidarr's TIDAL sign-in as its settings say. */
+    suspend fun tidalSession(): TidarrApi.Session = TidarrApi.session(settings().also { countries[login] = TidarrApi.country(it) })
+
+    /**
+     * Signs Tidarr in to TIDAL again, the way Tidarr's own settings do: the sign-in that no longer
+     * works is forgotten (only if there is one), then TIDAL gives a link ([onLink]) where you
+     * approve Tidarr, like signing in a TV. Returns once Tidarr has its new sign-in; throws when
+     * it ends without one. Cancelling stops it (Tidarr stops waiting when the stream closes).
+     */
+    suspend fun signInToTidal(onLink: (String) -> Unit): Unit = withContext(Dispatchers.IO) {
+        val session = tidalSession() // also signs in to Tidarr with its password first
+        if (session.signedIn) send { Request.Builder().url(url("/api/token")).delete() }
+        val request = authorized(Request.Builder().url(url("/api/run-token")).get().header("Accept", "text/event-stream"))
+        val waiting = http.newBuilder()
+            .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(SIGN_IN_MINUTES, java.util.concurrent.TimeUnit.MINUTES)
+            .build()
+        val call = waiting.newCall(request.build())
+        val job = currentCoroutineContext()[kotlinx.coroutines.Job]
+        val stop = job?.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { r ->
+                if (r.code == 403) throw IOException("Tidarr didn't accept the password or API key in Settings → Tidarr.")
+                if (!r.isSuccessful) throw IOException("Tidarr answered HTTP ${r.code}.")
+                val source = r.body?.source() ?: throw IOException("Tidarr sent nothing.")
+                var linked = false
+                var loggedIn = false
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    val text = TidarrApi.plainText(line.removePrefix("data:")).trim()
+                    if (text.isEmpty()) continue
+                    if (!linked) TidarrApi.signInLink(text)?.let {
+                        linked = true
+                        onLink(it)
+                    }
+                    when {
+                        "Authenticated!" in text -> return@withContext
+                        "Logged in!" in text -> loggedIn = true
+                        "Already logged in" in text -> throw IOException("Tidarr says it's still signed in to TIDAL. Open Tidarr and sign out of TIDAL there first.")
+                        "has expired" in text -> throw IOException("The TIDAL link ran out before it was approved. Try again.")
+                        text.startsWith("closing") -> throw IOException("Tidarr's TIDAL sign-in stopped without signing in.")
+                    }
+                }
+                if (!loggedIn) throw IOException("Tidarr's TIDAL sign-in stopped without signing in.")
+            }
+        } finally {
+            stop?.dispose()
+        }
+    }
+
+    /** [request] with this Tidarr's sign-in: its token from the password, or the API key. */
+    private fun authorized(request: Request.Builder): Request.Builder {
+        val token = tokens[login]
+        val secret = login.apiKey.trim()
+        return when {
+            token != null -> request.header("Authorization", "Bearer $token")
+            secret.isNotEmpty() -> request.header("X-Api-Key", secret)
+            else -> request
+        }
+    }
 
     /** What's in Tidarr's queue, by TIDAL id. */
     suspend fun queue(): Map<String, TidarrStatus> =
@@ -180,13 +274,7 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
      */
     suspend fun failure(id: String): TidarrFailure = withContext(Dispatchers.IO) {
         val u = url("/api/stream-item-output").newBuilder().addPathSegment(id).build()
-        val request = Request.Builder().url(u).get().header("Accept", "text/event-stream")
-        val token = tokens[login]
-        val secret = login.apiKey.trim()
-        when {
-            token != null -> request.header("Authorization", "Bearer $token")
-            secret.isNotEmpty() -> request.header("X-Api-Key", secret)
-        }
+        val request = authorized(Request.Builder().url(u).get().header("Accept", "text/event-stream"))
         // A stream that never ends: only its first message (the output so far) is read.
         val reader = http.newBuilder()
             .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
@@ -207,6 +295,9 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
 
         /** Asked for explicitly: more than any queue has. */
         private const val QUEUE_LIMIT = 10_000
+
+        /** How long a TIDAL sign-in waits for you to approve it (TIDAL's link lasts about five minutes). */
+        private const val SIGN_IN_MINUTES = 10L
 
         /** Sign-in tokens from a Tidarr's password, by login. */
         private val tokens = java.util.concurrent.ConcurrentHashMap<TidarrLogin, String>()
@@ -253,6 +344,44 @@ object TidarrApi {
     fun country(json: String): String =
         runCatching { JSONObject(json).optJSONObject("tiddl_config")?.optJSONObject("auth")?.optString("country_code") }
             .getOrNull()?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } } ?: "US"
+
+    /** Tidarr's TIDAL sign-in: whether it has one, and when it runs out (seconds since 1970). */
+    data class Session(val signedIn: Boolean, val expiresAt: Long?)
+
+    fun session(json: String): Session {
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return Session(false, null)
+        val auth = o.optJSONObject("tiddl_config")?.optJSONObject("auth")
+        val token = auth?.optString("token").orEmpty()
+        val signedIn = !o.optBoolean("noToken", token.isEmpty())
+        val expires = auth?.optLong("expires_at", 0L)?.takeIf { it > 0 }
+        return Session(signedIn, expires)
+    }
+
+    /**
+     * Why TIDAL said 401 through Tidarr, from its answer ([body]) and Tidarr's [session]:
+     * [TidalSignInNeeded] when it's Tidarr's TIDAL sign-in; otherwise something in front of Tidarr
+     * answered (a login page or proxy), which signing in again wouldn't fix.
+     */
+    fun signInProblem(body: String, session: Session?, now: Long = System.currentTimeMillis() / 1000): IOException {
+        val o = runCatching { JSONObject(body.trim()) }.getOrNull()
+        val said = o?.optString("userMessage")?.takeIf { it.isNotBlank() }
+        return when {
+            o == null -> IOException(
+                "Something in front of Tidarr (a login page or proxy) answered instead of TIDAL. Let /proxy/tidal through to Tidarr, as /api is.",
+            )
+            session?.signedIn == false || said?.contains("log in to Tidal", ignoreCase = true) == true ->
+                TidalSignInNeeded("Tidarr isn't signed in to TIDAL.")
+            session?.expiresAt?.let { it < now } == true ->
+                TidalSignInNeeded("Tidarr's TIDAL sign-in ran out and couldn't be renewed.")
+            else -> TidalSignInNeeded(
+                "TIDAL stopped taking Tidarr's sign-in" + (said?.let { " (\"${it.trimEnd('.')}\")" } ?: "") + ".",
+            )
+        }
+    }
+
+    /** The link where you approve Tidarr's TIDAL sign-in, in tiddl's "Go to '…'" line. */
+    fun signInLink(text: String): String? =
+        Regex("https?://(?:link\\.tidal\\.com|[a-z.]*tidal\\.com/(?:link|device))[^\\s'\"]*", RegexOption.IGNORE_CASE).find(text)?.value
 
     /** What TIDAL's answer for a song or album says: AI-made, and only in Dolby Atmos (no stereo). */
     fun facts(json: String): TidalFacts {

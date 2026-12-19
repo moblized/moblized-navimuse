@@ -341,6 +341,9 @@ fun AppRoot(vm: AppViewModel) {
                 NowPlayingScreen(vm, onClose = { showPlayer = false })
             }
 
+            // Tidarr's TIDAL sign-in stopped working: sign it in again from here.
+            app.navimuse.ui.components.TidarrSignInDialog(vm)
+
             // Just signed in on this phone (a new account, or a new phone): what do you listen to?
             val askTastes by vm.tastesPending.collectAsStateWithLifecycle()
             if (askTastes) app.navimuse.ui.screens.TastePicker(vm, firstTime = true, onClose = {})
