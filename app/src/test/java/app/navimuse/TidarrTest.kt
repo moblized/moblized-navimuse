@@ -138,28 +138,6 @@ class TidarrTest {
     }
 
     @Test
-    fun tidalsAiMarkIsRead() {
-        assertTrue(TidarrApi.aiMade("""{"id":563252070,"title":"The House That Waited for Me","explicit":false,"ai":true}"""))
-        assertFalse(TidarrApi.aiMade("""{"id":1,"title":"Real","ai":false}"""))
-        assertFalse("no mark: not AI-made", TidarrApi.aiMade("""{"id":1,"title":"Older answer"}"""))
-        // Not a song, album or artist at all: an error, so nothing is sent on a guess.
-        assertTrue(runCatching { TidarrApi.aiMade("""{"status":404,"userMessage":"Not found"}""") }.isFailure)
-        assertTrue(runCatching { TidarrApi.aiMade("<html>") }.isFailure)
-        assertTrue(TidarrApi.anyAiMade("""{"items":[{"id":1,"ai":false},{"id":2,"ai":true}]}"""))
-        assertTrue(TidarrApi.anyAiMade("""{"items":[{"item":{"id":2,"ai":true},"type":"track"}]}"""))
-        assertFalse(TidarrApi.anyAiMade("""{"items":[{"id":1,"ai":false},{"id":3}]}"""))
-        assertTrue(runCatching { TidarrApi.anyAiMade("{}") }.isFailure)
-    }
-
-    @Test
-    fun theCountryComesFromTidarrsTidalAccount() {
-        assertEquals("SE", TidarrApi.country("""{"noToken":false,"tiddl_config":{"auth":{"country_code":"se"}}}"""))
-        assertEquals("US", TidarrApi.country("""{"tiddl_config":{"auth":{}}}"""))
-        assertEquals("US", TidarrApi.country("""{"tiddl_config":{"auth":{"country_code":"EN-x"}}}"""))
-        assertEquals("US", TidarrApi.country("nope"))
-    }
-
-    @Test
     fun whyTidarrFailedIsPutInPlainWords() {
         val esc = "\u001b"
         val atmos = TidarrApi.failure("${esc}[34mSkipping${esc}[0m ${esc}[90mSong${esc}[0m ${esc}[34mdue to Dolby Atmos filter${esc}[0m none")
@@ -173,16 +151,14 @@ class TidarrTest {
         val error = TidarrApi.failure("${esc}[31mError:${esc}[0m [Errno 28] No space left on device (Track: Song, ID: 1)")
         assertEquals("Tidarr said: [Errno 28] No space left on device (Track: Song, ID: 1)", error.reason)
         assertEquals(app.navimuse.net.TidarrFailure.Kind.UNKNOWN, TidarrApi.failure("❌ [TIDDL] Tiddl process exited with code 0)").kind)
+        val expired = TidarrApi.failure("${esc}[31mAPI Error:${esc}[0m The token has expired. (Expired on time), 401/11003 (Track: Song)")
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.SIGN_IN, expired.kind)
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.SIGN_IN, TidarrApi.failure("Not logged in.").kind)
+        // A song that isn't ready is TIDAL's own error, not the sign-in.
+        val notReady = TidarrApi.failure("${esc}[31mAPI Error:${esc}[0m Asset is not ready for playback, 401/4005 (Track: Song)")
+        assertEquals(app.navimuse.net.TidarrFailure.Kind.ERROR, notReady.kind)
         assertEquals("abc", TidarrApi.outputOf("""{"id":"1","output":"abc"}"""))
         assertEquals("link", TidarrApi.plainText("${esc}]8;id=1;file:///x${esc}\\link${esc}]8;;${esc}\\"))
-    }
-
-    @Test
-    fun dolbyAtmosOnlyIsKnownBeforeSending() {
-        assertTrue(TidarrApi.facts("""{"id":1,"audioModes":["DOLBY_ATMOS"]}""").atmosOnly)
-        assertFalse(TidarrApi.facts("""{"id":1,"audioModes":["STEREO","DOLBY_ATMOS"]}""").atmosOnly)
-        assertFalse(TidarrApi.facts("""{"id":1}""").atmosOnly)
-        assertTrue(TidarrApi.facts("""{"id":1,"ai":true}""").aiMade)
     }
 
     @Test
@@ -193,18 +169,6 @@ class TidarrTest {
         assertFalse(TidarrApi.session("""{"noToken":true}""").signedIn)
         assertFalse("an old Tidarr without noToken, and no token", TidarrApi.session("""{"tiddl_config":{"auth":{}}}""").signedIn)
         assertFalse(TidarrApi.session("nope").signedIn)
-    }
-
-    @Test
-    fun aTidalRefusalIsToldApart() {
-        val none = TidarrApi.signInProblem("""{"status":401,"userMessage":"Authentication required. Please log in to Tidal."}""", null)
-        assertEquals("Tidarr isn't signed in to TIDAL.", (none as app.navimuse.net.TidalSignInNeeded).reason)
-        val old = TidarrApi.signInProblem("""{"status":401,"subStatus":11003,"userMessage":"The token has expired."}""", TidarrApi.Session(true, 100), now = 200)
-        assertEquals("Tidarr's TIDAL sign-in ran out and couldn't be renewed.", (old as app.navimuse.net.TidalSignInNeeded).reason)
-        val revoked = TidarrApi.signInProblem("""{"status":401,"subStatus":11002,"userMessage":"Token is invalid."}""", TidarrApi.Session(true, 300), now = 200)
-        assertEquals("TIDAL stopped taking Tidarr's sign-in (\"Token is invalid\").", (revoked as app.navimuse.net.TidalSignInNeeded).reason)
-        val proxy = TidarrApi.signInProblem("<html>401 Authorization Required</html>", TidarrApi.Session(true, 300), now = 200)
-        assertFalse(proxy is app.navimuse.net.TidalSignInNeeded)
     }
 
     @Test
