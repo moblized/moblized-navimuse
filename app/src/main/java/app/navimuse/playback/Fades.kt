@@ -100,6 +100,8 @@ class Fades(
     private val scope: CoroutineScope,
     private val settings: () -> Settings,
     private val newTail: () -> ExoPlayer,
+    /** How loud to play the song now playing (Same volume for every song); 1 when that's off. */
+    private val levelOf: (MediaItem) -> Float = { 1f },
 ) {
     private var tail: ExoPlayer? = null
 
@@ -124,6 +126,12 @@ class Fades(
 
     /** Loudness from pausing and playing. */
     private var softGain = 1f
+
+    /** The playing song's own level (Same volume for every song), set when it starts. */
+    private var mainLevel = 1f
+
+    /** The level of the song the tail is finishing. */
+    private var tailLevel = 1f
 
     private var soft: Job? = null
     private var ticker: Job? = null
@@ -158,13 +166,24 @@ class Fades(
             // A new song: a tail made ready for the last one isn't needed (unless it's fading out now).
             if (!busy) dropTail()
             noFadeFor = null
+            refreshLevel()
         }
     }
 
     fun start() {
         main.volume = 1f
         main.addListener(listener)
+        refreshLevel()
         tick()
+    }
+
+    /**
+     * Sets the playing song's level (when it starts, or when Same volume for every song is turned
+     * on or off). Never changed partway through a song by a new measurement: that's for next time.
+     */
+    fun refreshLevel() {
+        mainLevel = main.currentMediaItem?.let { runCatching { levelOf(it) }.getOrDefault(1f) } ?: 1f
+        apply()
     }
 
     fun release() {
@@ -176,8 +195,8 @@ class Fades(
     }
 
     private fun apply() {
-        main.volume = (inGain * softGain).coerceIn(0f, 1f)
-        tail?.volume = (outGain * softGain).coerceIn(0f, 1f)
+        main.volume = (inGain * softGain * mainLevel).coerceIn(0f, 1f)
+        tail?.volume = (outGain * softGain * tailLevel).coerceIn(0f, 1f)
     }
 
     // --- pausing, playing and skipping ------------------------------------------------------
@@ -332,6 +351,8 @@ class Fades(
         }
         fadeMs = max(1_000L, seconds * 1_000L - Fade.HANDOVER_MS)
         outGain = 0f
+        // The tail carries on the same song, at the same level.
+        tailLevel = mainLevel
         apply()
         t.play()
         handoverSince = now

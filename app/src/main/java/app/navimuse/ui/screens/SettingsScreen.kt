@@ -431,6 +431,12 @@ private fun PlaybackSettings(vm: AppViewModel) {
             settings.crossfadeAlbums,
         ) { on -> vm.updateSettings { it.copy(crossfadeAlbums = on) } }
     }
+    SwitchRow(
+        "Same volume for every song",
+        "Louder songs are turned down to match the rest, measured from each song once it's on the phone. " +
+            "An album played in order keeps its own quiet and loud songs. Quieter songs aren't turned up.",
+        settings.sameVolume,
+    ) { on -> vm.updateSettings { it.copy(sameVolume = on) } }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(
             if (settings.pauseFadeMs == 0) "Fade on pause and play: off" else "Fade on pause and play: ${"%.1f".format(settings.pauseFadeMs / 1000f)} s",

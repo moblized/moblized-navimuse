@@ -48,6 +48,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import app.navimuse.downloads.Downloads
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 
@@ -102,7 +106,9 @@ class PlaybackService : MediaLibraryService() {
             .build()
         // Crossfades, and fades on pause, play and skip; the session (app, car, notification)
         // gets the player with those fades.
-        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer).also { it.start() }
+        Loudness.init(this)
+        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer, ::levelOf).also { it.start() }
+        watchLoudness()
 
         val open = PendingIntent.getActivity(
             this,
@@ -326,6 +332,73 @@ class PlaybackService : MediaLibraryService() {
         )
         player.seekTo(index, position)
         player.prepare()
+    }
+
+    // --- same volume for every song ----------------------------------------------------------
+
+    /** Songs measured (or found not measurable) this time, so each is tried once. */
+    private val loudnessTried = HashSet<String>()
+    private var measuring: Job? = null
+
+    /**
+     * The level to play [item] at for Same volume for every song: its album's when it's part of an
+     * album played in order, else its own (measured), else a typical song's. Dolby songs (passed
+     * through untouched) and the setting turned off: as they are.
+     */
+    private fun levelOf(item: MediaItem): Float {
+        if (!app.settings.value.sameVolume) return 1f
+        val song = item.toSong() ?: return 1f
+        if (Dolby.labelFor(song) != null) return 1f
+        // Asked for the song now playing, so the songs around it are the queue's.
+        val previous = player.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).toSong() }
+        val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).toSong() }
+        return Loudness.levelFor(song, Loudness.follows(previous, song) || Loudness.follows(song, next))
+    }
+
+    /** Measures songs as they're played and cached, and follows the setting being turned on or off. */
+    private fun watchLoudness() {
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = measureSoon()
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) = measureSoon()
+        })
+        scope.launch {
+            app.settings.map { it.sameVolume }.distinctUntilChanged().collect {
+                fades?.refreshLevel()
+                measureSoon()
+            }
+        }
+        // A song playing now is usually only whole in the cache partway through: look again now and then.
+        scope.launch {
+            while (true) {
+                delay(30_000)
+                if (player.isPlaying) measureSoon()
+            }
+        }
+    }
+
+    /**
+     * Measures, in the background, the songs around the one playing (it, the one before, the next
+     * five) that have a whole copy on the phone and aren't measured yet. Never streams for it.
+     */
+    private fun measureSoon() {
+        if (!app.settings.value.sameVolume || measuring?.isActive == true) return
+        val count = player.mediaItemCount
+        if (count == 0) return
+        val at = player.currentMediaItemIndex.coerceAtLeast(0)
+        val songs = ((at - 1)..(at + 5)).filter { it in 0 until count }
+            .mapNotNull { player.getMediaItemAt(it).toSong() }
+            .filter { Loudness.get(it.id) == null && it.id !in loudnessTried && Dolby.labelFor(it) == null }
+        if (songs.isEmpty()) return
+        val kbps = app.currentMaxBitRate()
+        measuring = scope.launch(Dispatchers.Default) {
+            for (song in songs) {
+                val whole = Downloads.isDownloaded(song.id) || AudioCache.wholeCopyKbps(song.id, kbps) != null
+                if (!whole) continue // not on the phone whole yet: next time
+                val entry = runCatching { Loudness.measure(app, song, kbps) }.getOrNull()
+                if (entry != null) Loudness.put(song.id, entry)
+                withContext(Dispatchers.Main) { loudnessTried += song.id }
+            }
+        }
     }
 
     // --- autoplay radio ----------------------------------------------------------------------
