@@ -220,6 +220,7 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
             .callTimeout(SIGN_IN_MINUTES, java.util.concurrent.TimeUnit.MINUTES)
             .build()
         val call = waiting.newCall(request.build())
+        val began = System.currentTimeMillis()
         val job = currentCoroutineContext()[kotlinx.coroutines.Job]
         val stop = job?.invokeOnCompletion { call.cancel() }
         try {
@@ -245,7 +246,7 @@ class TidarrClient(private val http: OkHttpClient, private val login: TidarrLogi
                         text.startsWith("closing") -> throw IOException("Tidarr's TIDAL sign-in stopped without signing in.")
                     }
                 }
-                if (!loggedIn) throw IOException("Tidarr's TIDAL sign-in stopped without signing in.")
+                if (!loggedIn) throw IOException(TidarrApi.cutOff(linked, (System.currentTimeMillis() - began) / 1000, login.baseUrl))
             }
         } finally {
             stop?.dispose()
@@ -377,6 +378,24 @@ object TidarrApi {
                 "TIDAL stopped taking Tidarr's sign-in" + (said?.let { " (\"${it.trimEnd('.')}\")" } ?: "") + ".",
             )
         }
+    }
+
+    /**
+     * Why a TIDAL sign-in ended without signing in when Tidarr said nothing more: the wait was cut
+     * off ([seconds] in). Tidarr sends nothing while it waits for your approval, so anything in
+     * front of it that closes quiet connections (a proxy for an https address usually gives 60 to
+     * 100 seconds) ends the wait, and Tidarr stops the sign-in with it.
+     */
+    fun cutOff(linked: Boolean, seconds: Long, address: String): String {
+        val local = address.startsWith("http://") && Regex("//(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2\\d|3[01])\\.|[^/.:]+[:/]|[^/]*\\.local\\b)").containsMatchIn(address)
+        if (!linked) return "The connection to Tidarr closed before TIDAL gave a link. Try again."
+        return "The connection to Tidarr was cut after ${seconds}s, before TIDAL had your approval, so Tidarr stopped the sign-in." +
+            if (local) {
+                " Try again and approve it straight away."
+            } else {
+                " Something in front of Tidarr closes connections that wait that long. Approve it faster (have TIDAL signed in " +
+                    "on the phone's browser first), or sign in through Tidarr's home address, like http://192.168.x.x:8484, in a browser."
+            }
     }
 
     /** The link where you approve Tidarr's TIDAL sign-in, in tiddl's "Go to '…'" line. */
