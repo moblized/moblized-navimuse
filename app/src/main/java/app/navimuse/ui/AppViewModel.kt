@@ -51,6 +51,7 @@ import app.navimuse.net.TidalLogin
 import app.navimuse.net.TidalAlbum
 import app.navimuse.net.TidalSearch
 import app.navimuse.net.AiMadeException
+import app.navimuse.net.TidalSignInNeeded
 import app.navimuse.net.TidarrClient
 import app.navimuse.net.TidarrFailure
 import app.navimuse.net.TidarrItem
@@ -1248,11 +1249,72 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Marked, so it shows as AI-made instead of a download button.
                 _tidarrDownloads.value = _tidarrDownloads.value + (item.id to TidarrStatus.AI_MADE)
                 say(friendly(e))
+            } catch (e: TidalSignInNeeded) {
+                // Sent once Tidarr is signed in to TIDAL again (offered right away).
+                _tidarrDownloads.value = _tidarrDownloads.value - item.id
+                waitingForTidal[item.id] = item
+                _tidarrSignIn.value = TidarrSignIn.Needed(e.reason)
             } catch (e: Exception) {
                 _tidarrDownloads.value = _tidarrDownloads.value - item.id
                 say(friendly(e))
             }
         }
+    }
+
+    // --- signing Tidarr in to TIDAL again ---------------------------------------------------------
+
+    /** Where signing Tidarr in to TIDAL again is (null: not asked). */
+    sealed interface TidarrSignIn {
+        data class Needed(val reason: String) : TidarrSignIn
+        data object Starting : TidarrSignIn
+        data class Approve(val link: String) : TidarrSignIn
+        data class Done(val sending: Int) : TidarrSignIn
+        data class Failed(val reason: String) : TidarrSignIn
+    }
+
+    private val _tidarrSignIn = MutableStateFlow<TidarrSignIn?>(null)
+    val tidarrSignIn: StateFlow<TidarrSignIn?> = _tidarrSignIn.asStateFlow()
+
+    /** Downloads that waited for Tidarr's TIDAL sign-in: sent once it's back. */
+    private val waitingForTidal = LinkedHashMap<String, TidarrItem>()
+    private var tidarrSignInJob: Job? = null
+
+    /** Offers to sign Tidarr in to TIDAL again (from Settings → Tidarr). */
+    fun askTidarrSignIn() {
+        _tidarrSignIn.value = TidarrSignIn.Needed("Sign Tidarr in to TIDAL again when its downloads say it isn't signed in.")
+    }
+
+    /**
+     * Signs Tidarr in to TIDAL again: TIDAL gives a link where you approve it, and once Tidarr has
+     * its new sign-in, the downloads that waited are sent.
+     */
+    fun signTidarrInToTidal() {
+        val login = app.tidarrLogin.value ?: run {
+            _tidarrSignIn.value = TidarrSignIn.Failed("Add your Tidarr in Settings → Tidarr first.")
+            return
+        }
+        tidarrSignInJob?.cancel()
+        _tidarrSignIn.value = TidarrSignIn.Starting
+        tidarrSignInJob = viewModelScope.launch {
+            try {
+                TidarrClient(app.http, login).signInToTidal { link -> _tidarrSignIn.value = TidarrSignIn.Approve(link) }
+                val waiting = waitingForTidal.values.toList()
+                waitingForTidal.clear()
+                _tidarrSignIn.value = TidarrSignIn.Done(waiting.size)
+                waiting.forEach { downloadWithTidarr(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _tidarrSignIn.value = TidarrSignIn.Failed(friendly(e))
+            }
+        }
+    }
+
+    /** Closes the sign-in (stopping it, if it's waiting for your approval). */
+    fun closeTidarrSignIn() {
+        tidarrSignInJob?.cancel()
+        tidarrSignInJob = null
+        _tidarrSignIn.value = null
     }
 
     /**
@@ -1562,6 +1624,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // Never downloaded, and not waited for.
                 aiMade++
                 _tidarrDownloads.value = _tidarrDownloads.value + (id to TidarrStatus.AI_MADE)
+            } catch (e: TidalSignInNeeded) {
+                // None of them can go until Tidarr is signed in to TIDAL again: offered right away.
+                failed = fetch.size - added.size - aiMade
+                problem = "${e.reason} Sign Tidarr in to TIDAL again, then send them again."
+                _tidarrSignIn.value = TidarrSignIn.Needed(e.reason)
+                break
             } catch (e: Exception) {
                 failed++
                 problem = friendly(e)
