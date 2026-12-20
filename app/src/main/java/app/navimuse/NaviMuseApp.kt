@@ -129,6 +129,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         _audioMuse.value = store.audioMuse()
         Dolby.init(this)
         app.navimuse.mixes.SkipMemory.init(this)
+        app.navimuse.mixes.HiddenInMixes.init(this)
         Convert.init(this)
         CustomThemes.init(this)
         SymfoniumStyles.init(this)

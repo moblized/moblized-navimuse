@@ -48,6 +48,7 @@ object Parse {
         bitDepth = o.optInt("bitDepth"),
         size = o.optLong("size"),
         explicit = o.str("explicitStatus").equals("explicit", ignoreCase = true),
+        playCount = o.optLong("playCount").toInt(),
     )
 
     fun album(o: JSONObject) = Album(
@@ -61,6 +62,7 @@ object Parse {
         year = o.optInt("year"),
         genre = o.str("genre"),
         starred = o.str("starred") != null,
+        playCount = o.optLong("playCount").toInt(),
     )
 
     fun artist(o: JSONObject) = Artist(

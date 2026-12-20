@@ -91,6 +91,9 @@ object DeviceSetup {
         .put("sameVolume", s.sameVolume)
         .put("skipLearning", s.skipLearning)
         .put("skipStrength", s.skipStrength)
+        .put("mixGroups", s.mixGroups)
+        .put("mixFamiliar", s.mixFamiliar)
+        .put("mixChange", s.mixChange)
         .put("trashAutoEmpty", s.trashAutoEmpty)
         .put("downloadQuality", s.downloadQuality.name)
         .put("downloadWifiOnly", s.downloadWifiOnly)
@@ -124,6 +127,9 @@ object DeviceSetup {
             sameVolume = bool("sameVolume", base.sameVolume),
             skipLearning = bool("skipLearning", base.skipLearning),
             skipStrength = int("skipStrength", base.skipStrength).coerceIn(1, 3),
+            mixGroups = bool("mixGroups", base.mixGroups),
+            mixFamiliar = int("mixFamiliar", base.mixFamiliar).coerceIn(0, 100),
+            mixChange = int("mixChange", base.mixChange).coerceIn(0, 100),
             trashAutoEmpty = bool("trashAutoEmpty", base.trashAutoEmpty),
             downloadQuality = enumOr(o.optString("downloadQuality"), base.downloadQuality),
             downloadWifiOnly = bool("downloadWifiOnly", base.downloadWifiOnly),

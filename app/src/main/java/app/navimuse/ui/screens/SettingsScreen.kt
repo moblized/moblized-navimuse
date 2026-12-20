@@ -395,11 +395,86 @@ private fun PlaybackSettings(vm: AppViewModel) {
             steps = 7,
         )
     }
+    // Daily Mixes, made the way Spotify makes them.
+    SwitchRow(
+        "Group artists that sound alike",
+        "Like Spotify: each Daily Mix is a few of your artists that sound alike or play the same kind of music, so you " +
+            "get 1 to 6 mixes, depending on how much what you play varies. Off: one mix per artist, always 6.",
+        settings.mixGroups,
+    ) { on -> vm.updateSettings { it.copy(mixGroups = on) } }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            "Songs you know: ${settings.mixFamiliar}% · new to you: ${100 - settings.mixFamiliar}%",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Slider(
+            value = settings.mixFamiliar.toFloat(),
+            onValueChange = { v -> vm.updateSettings { it.copy(mixFamiliar = (v / 10).roundToInt() * 10) } },
+            valueRange = 0f..100f,
+            steps = 9,
+        )
+        Text(
+            "Songs you know are the mix's artists' songs you play most, and your favourites. New ones sound like them, " +
+                "and they're spread between.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text("How much each mix changes each day", style = MaterialTheme.typography.bodyLarge)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(25 to "A little", 50 to "Half", 100 to "All of it").forEach { (change, name) ->
+                FilterChip(
+                    selected = settings.mixChange == change,
+                    onClick = { vm.updateSettings { it.copy(mixChange = change) } },
+                    label = { Text(name) },
+                )
+            }
+        }
+        Text(
+            if (settings.mixChange >= 100) {
+                "Each day's mixes are all new songs."
+            } else {
+                "About ${100 - settings.mixChange}% of each mix stays from the day before, in a new order, so it changes " +
+                    "a bit each day, like Spotify's."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    // Songs hidden from a mix ("Hide in this mix").
+    var hiddenSongs by remember { mutableStateOf(vm.hiddenInMixesCount()) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("Hidden songs", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "Hide a song in a Daily Mix (its menu on the mix's page, or More while it plays) and that mix never plays it " +
+                "again; your other mixes still can. " +
+                when (hiddenSongs) {
+                    0 -> "None hidden."
+                    1 -> "1 song hidden."
+                    else -> "$hiddenSongs songs hidden."
+                },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (hiddenSongs > 0) {
+        TextButton(
+            onClick = {
+                vm.bringBackHiddenSongs()
+                hiddenSongs = 0
+            },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) {
+            Text("Bring them all back")
+        }
+    }
     // Daily Mixes learn from what you skip in them.
     SwitchRow(
         "Daily Mixes learn from skips",
         "Skip a song in a Daily Mix and that mix is less likely to pick it again; the more you skip it, the less " +
-            "likely. Letting it play takes one skip back. Each mix (one per artist) remembers its own.",
+            "likely. Letting it play takes one skip back. Each mix remembers its own.",
         settings.skipLearning,
     ) { on -> vm.updateSettings { it.copy(skipLearning = on) } }
     if (settings.skipLearning) {
@@ -443,6 +518,9 @@ private fun PlaybackSettings(vm: AppViewModel) {
         Icons.Filled.Favorite,
         Route.TastesPage,
     )
+    TextButton(onClick = { vm.remakeDailyMixesNow() }, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Text("Make today's mixes again with these settings")
+    }
     SwitchRow(
         "Autoplay radio",
         "When the queue runs out (its last song, a single, or a one-song album), songs like it are added so the music keeps going. " +

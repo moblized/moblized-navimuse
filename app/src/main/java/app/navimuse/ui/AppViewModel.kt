@@ -29,6 +29,7 @@ import app.navimuse.data.Store
 import app.navimuse.mixes.DailyMixCache
 import app.navimuse.net.CoverPrefetch
 import app.navimuse.mixes.DailyMixes
+import app.navimuse.mixes.HiddenInMixes
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
@@ -469,7 +470,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val forAccount = DailyMixes.account
         viewModelScope.launch {
             runCatching {
-                DailyMixes.refresh(api, mixSize(), force = true, genres = app.store.tasteGenres(forAccount), skipFactor = skipFactor())
+                DailyMixes.refresh(api, mixOptions(forAccount), force = true)
             }.getOrNull()?.let { DailyMixCache.start(app, it) }
         }
     }
@@ -682,6 +683,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** How much less likely a skipped song is in its Daily Mix again, or null when skips aren't learnt from. */
     private fun skipFactor(): Double? = settings.value.let { if (it.skipLearning) SkipMemory.factor(it.skipStrength) else null }
 
+    /** How the account's Daily Mixes are made (Settings → Daily Mixes). */
+    private fun mixOptions(forAccount: String = DailyMixes.account) =
+        DailyMixes.Options.of(settings.value, app.store.tasteGenres(forAccount))
+
+    /** Makes today's Daily Mixes again now, with the settings as they are (Settings → Daily Mixes). */
+    fun remakeDailyMixesNow() {
+        val api = app.api() ?: return
+        val forAccount = DailyMixes.account
+        action("Making today's Daily Mixes again…") {
+            DailyMixes.refresh(api, mixOptions(forAccount), force = true)?.let { DailyMixCache.start(app, it) }
+            say("Today's Daily Mixes are made again.")
+        }
+    }
+
+    /**
+     * Hides [song] from the Daily Mix known as [mix] (Spotify's "Hide song"): that mix never picks
+     * it again, and it leaves today's. Playing from that mix now, the next song plays. [undone]
+     * runs if you tap Undo (the mix page puts the song back in its list).
+     */
+    fun hideInMix(song: Song, mix: String, undone: () -> Unit = {}) {
+        val account = DailyMixes.account.ifEmpty { return }
+        HiddenInMixes.hide(account, mix, song.id)
+        val at = DailyMixes.drop(mix, song.id)
+        val now = playerState.value.current
+        if (now?.song?.id == song.id && now.mix == mix) player.next()
+        _notes.tryEmit(
+            Note("\"${song.title}\" won't play in this mix again", "Undo") {
+                HiddenInMixes.unhide(account, mix, song.id)
+                if (at != null) DailyMixes.restore(mix, song, at)
+                undone()
+            },
+        )
+    }
+
+    /** How many songs the account hid from its Daily Mixes. */
+    fun hiddenInMixesCount(): Int = HiddenInMixes.count(accountKey())
+
+    /** Brings back every song the account hid from its Daily Mixes. */
+    fun bringBackHiddenSongs() {
+        HiddenInMixes.forget(accountKey())
+        say("Hidden songs can play in your Daily Mixes again, from tomorrow's.")
+    }
+
     /** Forgets the Daily Mix skips of the account in use. */
     fun forgetMixSkips() {
         SkipMemory.forget(accountKey())
@@ -701,10 +745,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     suspend fun mix(seed: MixSeed, fresh: Boolean = false): Mix {
         if (seed is MixSeed.FromAlbum) {
-            if (!fresh) DailyMixes.find(seed.album.id)?.let { return Mix(seed, it.songs.first(), it.songs) }
-            val saved = DailyMixes.make(api(), seed.album, mixSize(), skipFactor())
-            DailyMixes.keep(saved)
-            return Mix(seed, saved.songs.first(), saved.songs)
+            val home = DailyMixes.day.value?.home.orEmpty()
+            val number = home.indexOfFirst { it.album.id == seed.album.id }.takeIf { it >= 0 }
+            val kept = if (fresh) null else DailyMixes.find(seed.album.id)
+            val saved = kept ?: run {
+                // One of Home's: its artists again, all new songs. From an album's page: from that album.
+                val made = number?.let { DailyMixes.remake(api(), home[it], mixOptions()) }
+                    ?: DailyMixes.make(api(), seed.album, mixSize(), skipFactor())
+                DailyMixes.keep(made)
+                made
+            }
+            val info = DailyInfo(number?.plus(1), saved.mixKey, DailyMixes.artistLine(saved), saved.label)
+            return Mix(seed, saved.songs.first(), saved.songs, daily = info)
         }
         if (!fresh) synchronized(mixes) { mixes[seed.key] }?.let { return it }
         val first = when (seed) {
@@ -726,8 +778,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             index,
             shuffle,
             from = PlaySource(mix.name, Route.MixPage(mix.seed)),
-            // A Daily Mix's songs carry which mix they're in, so skipping one is remembered for it.
-            context = (mix.seed as? MixSeed.FromAlbum)?.let { SkipMemory.mixKey(it.album) },
+            // A Daily Mix's songs carry which mix they're in, so skipping or hiding one is remembered for it.
+            context = mix.context,
         )
 
     /**
@@ -800,7 +852,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 if (!retry && DailyMixes.day.value != null) delay(DAILY_MIX_WAIT_MS)
-                DailyMixes.refresh(api, mixSize(), genres = app.store.tasteGenres(forAccount), skipFactor = skipFactor())?.let { DailyMixCache.start(app, it) }
+                DailyMixes.refresh(api, mixOptions(forAccount))?.let { DailyMixCache.start(app, it) }
                 dailyMixFailedAt = 0L
             } catch (e: CancellationException) {
                 throw e

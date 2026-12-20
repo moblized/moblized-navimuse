@@ -2,6 +2,7 @@ package app.navimuse
 
 import app.navimuse.net.Album
 import app.navimuse.net.Song
+import app.navimuse.ui.DailyInfo
 import app.navimuse.ui.Mix
 import app.navimuse.ui.MixSeed
 import org.junit.Assert.assertEquals
@@ -40,5 +41,24 @@ class MixTest {
     fun theSameStartGivesTheSameMixButEachSurpriseIsNew() {
         assertEquals(MixSeed.FromSong(song("s1")).key, MixSeed.FromSong(song("s1")).key)
         assertNotEquals(MixSeed.Surprise(1).key, MixSeed.Surprise(2).key)
+    }
+
+    @Test
+    fun aDailyMixFromHomeIsNumberedAndNamesItsArtists() {
+        val album = Album("al-1", "Poetic Rage", "Fall Of Envy", "ar-1", null, 10, 2400, 2009, "Metal", false)
+        val songs = listOf(song("s3", "Track Three"), song("s4", "Track Four"))
+        val mix = Mix(MixSeed.FromAlbum(album), songs[0], songs, daily = DailyInfo(2, "dm:ar-1", "Fall Of Envy, Skillet and more", "Metal"))
+        assertEquals("Daily Mix 2", mix.title)
+        assertEquals("Daily Mix 2", mix.name)
+        assertEquals("Metal · Fall Of Envy, Skillet and more", mix.basedOn)
+        // Its songs carry the mix, so skips and hides are remembered for it.
+        assertEquals("dm:ar-1", mix.context)
+        // From an album's page: named after the album, still with its mix.
+        val page = Mix(MixSeed.FromAlbum(album), songs[0], songs, daily = DailyInfo(null, "dm:ar-1"))
+        assertEquals("Daily Mix: Poetic Rage", page.name)
+        assertEquals("Based on Poetic Rage by Fall Of Envy", page.basedOn)
+        assertEquals("dm:ar-1", page.context)
+        // Song radio isn't a Daily Mix.
+        assertEquals(null, Mix(MixSeed.FromSong(songs[0]), songs[0], songs).context)
     }
 }

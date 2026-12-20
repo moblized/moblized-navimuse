@@ -11,8 +11,9 @@ import kotlin.random.Random
 /**
  * Songs you skip in a Daily Mix, so that mix plays them less: each skip makes a song less likely
  * to be picked for it again ([keepChance]), and each time you let it play counts one skip off.
- * Kept by account and by mix: a mix is known by its artist (one Daily Mix per artist), so the
- * HARDY mix remembers its skips from day to day, and a skip there doesn't touch other mixes.
+ * Kept by account and by mix: a mix is known by the artist it's built around (the one you play
+ * most in it), so the HARDY mix remembers its skips from day to day, and a skip there doesn't
+ * touch other mixes.
  */
 object SkipMemory {
     /** How much less likely each skip makes a song (Settings → Daily Mixes): gentle, normal, strong. */
@@ -38,7 +39,10 @@ object SkipMemory {
     }
 
     /** What the queue carries for a song from [album]'s Daily Mix (see MediaIds.contextOf). */
-    fun mixKey(album: Album): String = PREFIX + DailyMixes.artistKey(album).replace('|', '/')
+    fun mixKey(album: Album): String = mixKeyOf(DailyMixes.artistKey(album))
+
+    /** A Daily Mix's key from the artist it's built around (its most played one). */
+    fun mixKeyOf(artistKey: String): String = PREFIX + artistKey.replace('|', '/')
 
     fun isMixKey(context: String?): Boolean = context?.startsWith(PREFIX) == true
 

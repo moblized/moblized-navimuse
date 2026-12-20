@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.navimuse.mixes.DailyMixes
 import app.navimuse.net.Album
 import app.navimuse.net.AlbumListType
 import app.navimuse.ui.AppViewModel
@@ -335,8 +336,8 @@ fun openShortcut(vm: AppViewModel, ui: app.navimuse.ui.components.UiActions, sc:
 }
 
 /**
- * Today's Daily Mixes: one from each of a few albums you play a lot, made once a day and kept on
- * the phone, so they show at once (yesterday's stay until today's are made).
+ * Today's Daily Mixes: one for each group of artists you play that sound alike, made once a day
+ * and kept on the phone, so they show at once (yesterday's stay until today's are made).
  */
 @Composable
 private fun MixesForYou(vm: AppViewModel) {
@@ -350,7 +351,7 @@ private fun MixesForYou(vm: AppViewModel) {
     when {
         mixes.isNotEmpty() -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(mixes, key = { _, m -> m.album.id }) { i, m ->
-                MixCard(m.album, number = i + 1) { ui.navigate(Route.MixPage(MixSeed.FromAlbum(m.album))) }
+                MixCard(m, number = i + 1) { ui.navigate(Route.MixPage(MixSeed.FromAlbum(m.album))) }
             }
         }
         failed != null -> ErrorBox(failed, retry = { vm.refreshDailyMixes(retry = true) })
@@ -359,9 +360,13 @@ private fun MixesForYou(vm: AppViewModel) {
     }
 }
 
-/** Album art washed in its own colour, with the artist the mix is built around printed over it. */
+/**
+ * Album art washed in its own colour, with the artist the mix is built around printed over it,
+ * and the artists in it underneath ("HARDY, Morgan Wallen, Luke Combs and more").
+ */
 @Composable
-private fun MixCard(album: Album, number: Int, onClick: () -> Unit) {
+private fun MixCard(mix: DailyMixes.Saved, number: Int, onClick: () -> Unit) {
+    val album = mix.album
     val art = rememberArtColor(album.coverArt, album.name)
     val wash = stageColor(art, dark = true)
     val size = (LocalLook.current.cardWidth + 16).dp
@@ -377,7 +382,7 @@ private fun MixCard(album: Album, number: Int, onClick: () -> Unit) {
                 Icon(Icons.Filled.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    album.artist,
+                    mix.artists.firstOrNull()?.name ?: album.artist,
                     style = MaterialTheme.typography.headlineMedium,
                     color = Color.White,
                     maxLines = 2,
@@ -388,7 +393,7 @@ private fun MixCard(album: Album, number: Int, onClick: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text("Daily Mix $number", style = MaterialTheme.typography.titleSmall, maxLines = 1)
         Text(
-            "Starts from ${album.name}",
+            DailyMixes.artistLine(mix) ?: "Starts from ${album.name}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

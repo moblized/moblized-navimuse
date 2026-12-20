@@ -31,31 +31,49 @@ sealed interface MixSeed {
     }
 }
 
-/** A made mix: the song it grew from first, then songs that sound like it. */
+/**
+ * What a Daily Mix is: its [number] on Home (null for one made from an album's page), the [key]
+ * its songs carry in the queue (for its skips and hidden songs), its [artists] ("HARDY, Morgan
+ * Wallen and more") and genre ([label]).
+ */
+data class DailyInfo(val number: Int?, val key: String, val artists: String? = null, val label: String? = null)
+
 /**
  * A mix: [first], then songs like it. [note] says what it's made of when that isn't songs that
- * sound like it (AudioMuse-AI hasn't analysed the song yet).
+ * sound like it (AudioMuse-AI hasn't analysed the song yet). [daily] when it's a Daily Mix.
  */
-data class Mix(val seed: MixSeed, val first: Song, val songs: List<Song>, val note: String? = null) {
-    /** Shown big on its page: the album or song it starts from. */
-    val title: String
-        get() = (seed as? MixSeed.FromAlbum)?.album?.name ?: first.title
+data class Mix(
+    val seed: MixSeed,
+    val first: Song,
+    val songs: List<Song>,
+    val note: String? = null,
+    val daily: DailyInfo? = null,
+) {
+    /** One of Home's Daily Mixes ("Daily Mix 2"). */
+    private val homeNumber: Int? get() = daily?.takeIf { it.artists != null }?.number
 
-    /** "White Flag radio", "Daily Mix: Poetic Rage"; also the name it's saved under. */
+    /** Shown big on its page: the mix's number, or the album or song it starts from. */
+    val title: String
+        get() = homeNumber?.let { "Daily Mix $it" } ?: (seed as? MixSeed.FromAlbum)?.album?.name ?: first.title
+
+    /** "White Flag radio", "Daily Mix 2", "Daily Mix: Poetic Rage"; also the name it's saved under. */
     val name: String
-        get() = when (seed) {
+        get() = homeNumber?.let { "Daily Mix $it" } ?: when (seed) {
             is MixSeed.FromSong -> "${first.title} radio"
             is MixSeed.FromAlbum -> "Daily Mix: ${seed.album.name}"
             is MixSeed.Surprise -> "Surprise mix: ${first.title}"
         }
 
-    /** "Based on White Flag by Fall Of Envy". */
+    /** "Based on White Flag by Fall Of Envy"; "Country · HARDY, Morgan Wallen and more" for Home's. */
     val basedOn: String
-        get() = when (seed) {
+        get() = daily?.let { d -> d.artists?.let { artists -> d.label?.let { "$it · $artists" } ?: artists } } ?: when (seed) {
             is MixSeed.FromAlbum -> "Based on ${seed.album.name} by ${seed.album.artist}"
             is MixSeed.Surprise -> "A surprise, based on ${first.title} by ${first.artist}"
             is MixSeed.FromSong -> "Based on ${first.title} by ${first.artist}"
         }
+
+    /** What its songs carry in the queue: a Daily Mix's key, so skips and hides are remembered for it. */
+    val context: String? get() = daily?.key
 
     /** False when nothing similar came back, so there's only the first song. */
     val found: Boolean get() = songs.size > 1
