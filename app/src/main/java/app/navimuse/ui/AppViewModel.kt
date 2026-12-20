@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Semaphore
 import app.navimuse.net.AlbumListType
 import app.navimuse.net.Genre
+import app.navimuse.mixes.SkipMemory
 import app.navimuse.mixes.SongRadio
 import app.navimuse.mixes.Tastes
 import android.app.Application
@@ -468,7 +469,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val forAccount = DailyMixes.account
         viewModelScope.launch {
             runCatching {
-                DailyMixes.refresh(api, mixSize(), force = true, genres = app.store.tasteGenres(forAccount))
+                DailyMixes.refresh(api, mixSize(), force = true, genres = app.store.tasteGenres(forAccount), skipFactor = skipFactor())
             }.getOrNull()?.let { DailyMixCache.start(app, it) }
         }
     }
@@ -646,7 +647,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _source = MutableStateFlow<PlaySource?>(null)
     val source: StateFlow<PlaySource?> = _source.asStateFlow()
 
-    fun play(songs: List<Song>, index: Int = 0, shuffle: Boolean = false, from: PlaySource? = null) {
+    fun play(songs: List<Song>, index: Int = 0, shuffle: Boolean = false, from: PlaySource? = null, context: String? = null) {
         if (app.api() == null) return
         // Songs you deleted (see GhostSongs) are left out; the one tapped can't be one.
         val picked = songs.getOrNull(index)
@@ -657,7 +658,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val playable = GhostSongs.playable(songs)
         if (playable.isEmpty()) return
         _source.value = from
-        player.play(playable, picked?.let { p -> playable.indexOfFirst { it.id == p.id } }?.coerceAtLeast(0) ?: 0, shuffle)
+        player.play(playable, picked?.let { p -> playable.indexOfFirst { it.id == p.id } }?.coerceAtLeast(0) ?: 0, shuffle, context)
     }
 
     fun playNext(songs: List<Song>) {
@@ -678,6 +679,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun mixSize() = settings.value.mixSize
 
+    /** How much less likely a skipped song is in its Daily Mix again, or null when skips aren't learnt from. */
+    private fun skipFactor(): Double? = settings.value.let { if (it.skipLearning) SkipMemory.factor(it.skipStrength) else null }
+
+    /** Forgets the Daily Mix skips of the account in use. */
+    fun forgetMixSkips() {
+        SkipMemory.forget(accountKey())
+        say("Forgot your Daily Mix skips. Tomorrow's mixes start fresh.")
+    }
+
+    /** How many songs have skips in the account's Daily Mixes. */
+    fun mixSkipCount(): Int = SkipMemory.skippedSongs(accountKey())
+
     /** Song radios and surprises made this session, so going back to one shows the same songs. */
     private val mixes = HashMap<String, Mix>()
 
@@ -689,7 +702,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun mix(seed: MixSeed, fresh: Boolean = false): Mix {
         if (seed is MixSeed.FromAlbum) {
             if (!fresh) DailyMixes.find(seed.album.id)?.let { return Mix(seed, it.songs.first(), it.songs) }
-            val saved = DailyMixes.make(api(), seed.album, mixSize())
+            val saved = DailyMixes.make(api(), seed.album, mixSize(), skipFactor())
             DailyMixes.keep(saved)
             return Mix(seed, saved.songs.first(), saved.songs)
         }
@@ -708,7 +721,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Plays a mix from its page. */
     fun playMix(mix: Mix, index: Int = 0, shuffle: Boolean = false) =
-        play(mix.songs, index, shuffle, from = PlaySource(mix.name, Route.MixPage(mix.seed)))
+        play(
+            mix.songs,
+            index,
+            shuffle,
+            from = PlaySource(mix.name, Route.MixPage(mix.seed)),
+            // A Daily Mix's songs carry which mix they're in, so skipping one is remembered for it.
+            context = (mix.seed as? MixSeed.FromAlbum)?.let { SkipMemory.mixKey(it.album) },
+        )
 
     /**
      * Song radio, playing at once: [song], then songs that sound like it. When [song] is the one
@@ -780,7 +800,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 if (!retry && DailyMixes.day.value != null) delay(DAILY_MIX_WAIT_MS)
-                DailyMixes.refresh(api, mixSize(), genres = app.store.tasteGenres(forAccount))?.let { DailyMixCache.start(app, it) }
+                DailyMixes.refresh(api, mixSize(), genres = app.store.tasteGenres(forAccount), skipFactor = skipFactor())?.let { DailyMixCache.start(app, it) }
                 dailyMixFailedAt = 0L
             } catch (e: CancellationException) {
                 throw e

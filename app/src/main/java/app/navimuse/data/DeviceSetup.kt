@@ -89,6 +89,8 @@ object DeviceSetup {
         .put("crossfadeAlbums", s.crossfadeAlbums)
         .put("pauseFadeMs", s.pauseFadeMs)
         .put("sameVolume", s.sameVolume)
+        .put("skipLearning", s.skipLearning)
+        .put("skipStrength", s.skipStrength)
         .put("trashAutoEmpty", s.trashAutoEmpty)
         .put("downloadQuality", s.downloadQuality.name)
         .put("downloadWifiOnly", s.downloadWifiOnly)
@@ -120,6 +122,8 @@ object DeviceSetup {
             crossfadeAlbums = bool("crossfadeAlbums", base.crossfadeAlbums),
             pauseFadeMs = int("pauseFadeMs", base.pauseFadeMs).coerceIn(0, app.navimuse.playback.Fade.MAX_PAUSE_FADE_MS),
             sameVolume = bool("sameVolume", base.sameVolume),
+            skipLearning = bool("skipLearning", base.skipLearning),
+            skipStrength = int("skipStrength", base.skipStrength).coerceIn(1, 3),
             trashAutoEmpty = bool("trashAutoEmpty", base.trashAutoEmpty),
             downloadQuality = enumOr(o.optString("downloadQuality"), base.downloadQuality),
             downloadWifiOnly = bool("downloadWifiOnly", base.downloadWifiOnly),

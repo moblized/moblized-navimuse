@@ -153,7 +153,13 @@ object DailyMixes {
      * Makes today's mixes, unless they're made already (or [force]). Returns the day's mixes, or
      * null when there's nothing to show yet. Errors (no connection) are thrown; the older mixes stay.
      */
-    suspend fun refresh(api: SubsonicClient, size: Int, force: Boolean = false, genres: List<String> = emptyList()): Day? = lock.withLock {
+    suspend fun refresh(
+        api: SubsonicClient,
+        size: Int,
+        force: Boolean = false,
+        genres: List<String> = emptyList(),
+        skipFactor: Double? = null,
+    ): Day? = lock.withLock {
         // An account just switched to: its kept mixes first, so they aren't made again over them.
         settle()
         if (!force && madeToday()) return _day.value
@@ -166,7 +172,7 @@ object DailyMixes {
         if (albums.isEmpty()) return _day.value
         val turns = Semaphore(AT_ONCE)
         val made = coroutineScope {
-            albums.map { a -> async { turns.withPermit { runCatching { make(api, a, size) }.getOrNull() } } }.awaitAll()
+            albums.map { a -> async { turns.withPermit { runCatching { make(api, a, size, skipFactor) }.getOrNull() } } }.awaitAll()
         }.filterNotNull()
         if (made.isEmpty()) throw IllegalStateException("Couldn't make today's Daily Mixes.")
         if (file != forFile) return null
@@ -177,11 +183,22 @@ object DailyMixes {
     }
 
     /** A mix from [album]: one of its songs, then [size] songs that sound like it (see SongRadio). */
-    suspend fun make(api: SubsonicClient, album: Album, size: Int): Saved {
-        val first = Blocklist.allowed(api.album(album.id).songs).randomOrNull()
+    suspend fun make(api: SubsonicClient, album: Album, size: Int, skipFactor: Double? = null): Saved {
+        // Songs you skipped in this artist's mix before: less likely the more you skipped them.
+        val mix = SkipMemory.mixKey(album)
+        val forAccount = account
+        val skipsOf = { id: String -> SkipMemory.count(forAccount, mix, id) }
+        val albumSongs = Blocklist.allowed(api.album(album.id).songs)
+        val first = (if (skipFactor != null) SkipMemory.pickFirst(albumSongs, skipsOf, skipFactor) else albumSongs.randomOrNull())
             ?: throw IllegalStateException("This album has no songs to start a mix from.")
-        val similar = SongRadio.picks(api, first, size).songs
-        return Saved(album, (listOf(first) + similar).distinctBy { it.id })
+        if (skipFactor == null) {
+            val similar = SongRadio.picks(api, first, size).songs
+            return Saved(album, (listOf(first) + similar).distinctBy { it.id })
+        }
+        // A few more than needed, so thinning out skipped songs still leaves a full mix.
+        val similar = SongRadio.picks(api, first, size + size / 2).songs
+        val kept = SkipMemory.thin(similar, skipsOf, skipFactor).take(size)
+        return Saved(album, (listOf(first) + kept).distinctBy { it.id })
     }
 
     /**
@@ -212,6 +229,9 @@ object DailyMixes {
         (0 until maxOf(a.size, b.size)).flatMap { i -> listOfNotNull(a.getOrNull(i), b.getOrNull(i)) }
 
     private fun artistOf(a: Album): String = a.artistId ?: a.artist.lowercase()
+
+    /** Which artist a mix from [album] is (one Daily Mix per artist). */
+    fun artistKey(album: Album): String = artistOf(album)
 
     /**
      * The order to cache the mixes' songs in: the first song of every mix, then the second of

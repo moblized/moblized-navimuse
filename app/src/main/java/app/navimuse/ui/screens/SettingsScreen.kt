@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import app.navimuse.playback.Convert
 import app.navimuse.ui.icons.Icon
@@ -80,6 +81,7 @@ import app.navimuse.data.DetailsStyle
 import app.navimuse.data.Quality
 import app.navimuse.data.ThemeMode
 import app.navimuse.net.ServerUrl
+import app.navimuse.mixes.SkipMemory
 import app.navimuse.playback.Fade
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.Route
@@ -392,6 +394,48 @@ private fun PlaybackSettings(vm: AppViewModel) {
             valueRange = 20f..100f,
             steps = 7,
         )
+    }
+    // Daily Mixes learn from what you skip in them.
+    SwitchRow(
+        "Daily Mixes learn from skips",
+        "Skip a song in a Daily Mix and that mix is less likely to pick it again; the more you skip it, the less " +
+            "likely. Letting it play takes one skip back. Each mix (one per artist) remembers its own.",
+        settings.skipLearning,
+    ) { on -> vm.updateSettings { it.copy(skipLearning = on) } }
+    if (settings.skipLearning) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text("How much each skip counts", style = MaterialTheme.typography.bodyLarge)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1 to "Gentle", 2 to "Normal", 3 to "Strong").forEach { (level, name) ->
+                    FilterChip(
+                        selected = settings.skipStrength == level,
+                        onClick = { vm.updateSettings { it.copy(skipStrength = level) } },
+                        label = { Text(name) },
+                    )
+                }
+            }
+            val less = SkipMemory.lessPercent(settings.skipStrength)
+            Text(
+                "Each skip makes a song about $less% less likely in that mix: skipped twice, " +
+                    "${100 - (100 * SkipMemory.keepChance(2, SkipMemory.factor(settings.skipStrength))).toInt()}% less; " +
+                    "three times, ${100 - (100 * SkipMemory.keepChance(3, SkipMemory.factor(settings.skipStrength))).toInt()}% less.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        var skipped by remember { mutableStateOf(vm.mixSkipCount()) }
+        if (skipped > 0) {
+            TextButton(
+                onClick = {
+                    vm.forgetMixSkips()
+                    skipped = 0
+                },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+                Text("Forget skips ($skipped song${if (skipped == 1) "" else "s"})")
+            }
+        }
     }
     LinkRow(
         "Artists and genres you like",
