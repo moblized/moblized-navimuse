@@ -40,6 +40,10 @@ data class Settings(
     val pauseFadeMs: Int = 300,
     /** Every song at the same volume: louder ones turned down to match (measured from each song). */
     val sameVolume: Boolean = true,
+    /** Daily Mixes play songs you skip in them less (see SkipMemory). */
+    val skipLearning: Boolean = true,
+    /** How much each skip counts: 1 gentle, 2 normal, 3 strong. */
+    val skipStrength: Int = 2,
     /** Delete songs for good once they've been in the NAS Trash for 30 days. */
     val trashAutoEmpty: Boolean = true,
     /** Quality songs are saved at for offline play. */
@@ -257,6 +261,8 @@ class Store(context: Context) {
         crossfadeAlbums = prefs.getBoolean("crossfadeAlbums", false),
         pauseFadeMs = prefs.getInt("pauseFadeMs", 300).coerceIn(0, Fade.MAX_PAUSE_FADE_MS),
         sameVolume = prefs.getBoolean("sameVolume", true),
+        skipLearning = prefs.getBoolean("skipLearning", true),
+        skipStrength = prefs.getInt("skipStrength", 2).coerceIn(1, 3),
         trashAutoEmpty = prefs.getBoolean("trashAutoEmpty", true),
         downloadQuality = enumOr(prefs.getString("downloadQuality", null), Quality.ORIGINAL),
         downloadWifiOnly = prefs.getBoolean("downloadWifiOnly", true),
@@ -288,6 +294,8 @@ class Store(context: Context) {
             .putBoolean("crossfadeAlbums", s.crossfadeAlbums)
             .putInt("pauseFadeMs", s.pauseFadeMs)
             .putBoolean("sameVolume", s.sameVolume)
+            .putBoolean("skipLearning", s.skipLearning)
+            .putInt("skipStrength", s.skipStrength)
             .putBoolean("trashAutoEmpty", s.trashAutoEmpty)
             .putString("downloadQuality", s.downloadQuality.name)
             .putBoolean("downloadWifiOnly", s.downloadWifiOnly)

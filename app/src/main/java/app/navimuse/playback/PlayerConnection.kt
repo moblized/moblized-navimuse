@@ -117,14 +117,15 @@ class PlayerConnection(private val app: NaviMuseApp) {
     fun positionMs(): Long = controller?.currentPosition ?: 0L
     fun bufferedMs(): Long = controller?.bufferedPosition ?: 0L
 
-    private fun items(songs: List<Song>): List<MediaItem> {
+    private fun items(songs: List<Song>, context: String? = null): List<MediaItem> {
         val api = app.api() ?: return emptyList()
-        return songs.map { it.toMediaItem(api, app.bitrateFor(it)) }
+        return songs.map { it.toMediaItem(api, app.bitrateFor(it), context) }
     }
 
-    fun play(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
+    /** Plays [songs]; [context] goes with each (see MediaIds.contextOf), such as the Daily Mix they're in. */
+    fun play(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false, context: String? = null) {
         if (songs.isEmpty()) return
-        val list = items(songs)
+        val list = items(songs, context)
         if (list.isEmpty()) return
         withController { c ->
             c.shuffleModeEnabled = shuffle

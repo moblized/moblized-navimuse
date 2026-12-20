@@ -102,6 +102,8 @@ class Fades(
     private val newTail: () -> ExoPlayer,
     /** How loud to play the song now playing (Same volume for every song); 1 when that's off. */
     private val levelOf: (MediaItem) -> Float = { 1f },
+    /** You skipped to the next song (from the app, the car, the notification or the watch): the song, where, how long. */
+    private val onSkip: (MediaItem, Long, Long) -> Unit = { _, _, _ -> },
 ) {
     private var tail: ExoPlayer? = null
 
@@ -142,8 +144,8 @@ class Fades(
         override fun play() = playSoftly()
         override fun pause() = pauseSoftly()
         override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) playSoftly() else pauseSoftly()
-        override fun seekToNext() = skipSoftly { main.seekToNext() }
-        override fun seekToNextMediaItem() = skipSoftly { main.seekToNextMediaItem() }
+        override fun seekToNext() = skipSoftly(next = true) { main.seekToNext() }
+        override fun seekToNextMediaItem() = skipSoftly(next = true) { main.seekToNextMediaItem() }
         override fun seekToPrevious() = skipSoftly { main.seekToPrevious() }
         override fun seekToPreviousMediaItem() = skipSoftly { main.seekToPreviousMediaItem() }
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) = skipSoftly { main.seekTo(mediaItemIndex, positionMs) }
@@ -231,7 +233,12 @@ class Fades(
         }
     }
 
-    private fun skipSoftly(skip: () -> Unit) {
+    private fun skipSoftly(next: Boolean = false, skip: () -> Unit) {
+        if (next) {
+            main.currentMediaItem?.let { item ->
+                runCatching { onSkip(item, main.currentPosition, main.duration.takeIf { it != C.TIME_UNSET } ?: 0L) }
+            }
+        }
         val ms = settings().pauseFadeMs
         soft?.cancel()
         if (ms <= 0 || !main.isPlaying) {

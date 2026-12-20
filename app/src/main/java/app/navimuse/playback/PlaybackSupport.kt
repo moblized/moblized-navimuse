@@ -179,6 +179,8 @@ class Scrobbler(
     private val player: Player,
     private val scope: CoroutineScope,
     private val app: NaviMuseApp,
+    /** A song played far enough to count as a play (whether or not plays are reported). */
+    private val onPlayed: (MediaItem) -> Unit = {},
 ) : Player.Listener {
     private var songId: String? = null
     private var playedMs = 0L
@@ -208,6 +210,7 @@ class Scrobbler(
         val threshold = if (duration > 0) minOf(duration / 2, 240_000L) else 240_000L
         if (!submitted && playedMs >= threshold) {
             submitted = true
+            player.currentMediaItem?.let { runCatching { onPlayed(it) } }
             send(id, submission = true)
         }
     }

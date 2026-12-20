@@ -38,6 +38,7 @@ import app.navimuse.net.AlbumListType
 import app.navimuse.net.Song
 import app.navimuse.net.SubsonicClient
 import app.navimuse.mixes.DailyMixes
+import app.navimuse.mixes.SkipMemory
 import app.navimuse.mixes.SongRadio
 import app.navimuse.watch.WatchNowPlaying
 import com.google.common.collect.ImmutableList
@@ -107,7 +108,7 @@ class PlaybackService : MediaLibraryService() {
         // Crossfades, and fades on pause, play and skip; the session (app, car, notification)
         // gets the player with those fades.
         Loudness.init(this)
-        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer, ::levelOf).also { it.start() }
+        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer, ::levelOf, ::userSkipped).also { it.start() }
         watchLoudness()
 
         val open = PendingIntent.getActivity(
@@ -121,7 +122,7 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(buttons())
             .build()
 
-        scrobbler = Scrobbler(player, scope, app).also { it.start() }
+        scrobbler = Scrobbler(player, scope, app, onPlayed = ::playedThrough).also { it.start() }
         preloader = AutoCacher(player, scope, app).also { it.start() }
         // The watch app's "now playing" (if a watch with NaviMuse is paired).
         watch = WatchNowPlaying(app, player, ::currentStarred).also { it.start() }
@@ -332,6 +333,27 @@ class PlaybackService : MediaLibraryService() {
         )
         player.seekTo(index, position)
         player.prepare()
+    }
+
+    // --- learning from skips in Daily Mixes ---------------------------------------------------
+
+    private fun account(): String? = app.login.value?.let { "${it.username}@${it.baseUrl}" }
+
+    /** You skipped [item] at [position]: if it's in a Daily Mix and it was a skip, its mix remembers. */
+    private fun userSkipped(item: MediaItem, position: Long, duration: Long) {
+        if (!app.settings.value.skipLearning) return
+        val mix = MediaIds.contextOf(item.mediaId)?.takeIf { SkipMemory.isMixKey(it) } ?: return
+        val songId = MediaIds.songIdOf(item.mediaId) ?: return
+        val account = account() ?: return
+        if (SkipMemory.isSkip(position, duration)) SkipMemory.skipped(account, mix, songId)
+    }
+
+    /** [item] played through (counted as a play): one skip off in its Daily Mix. */
+    private fun playedThrough(item: MediaItem) {
+        val mix = MediaIds.contextOf(item.mediaId)?.takeIf { SkipMemory.isMixKey(it) } ?: return
+        val songId = MediaIds.songIdOf(item.mediaId) ?: return
+        val account = account() ?: return
+        SkipMemory.played(account, mix, songId)
     }
 
     // --- same volume for every song ----------------------------------------------------------
@@ -673,7 +695,10 @@ class PlaybackService : MediaLibraryService() {
             mediaId.startsWith(MediaIds.MIX_ALBUM_PREFIX) -> {
                 val albumId = mediaId.removePrefix(MediaIds.MIX_ALBUM_PREFIX)
                 // Today's Daily Mix from this album, as the app shows it.
-                DailyMixes.find(albumId)?.let { daily -> return Blocklist.allowed(daily.songs).map { it.item() } to 0 }
+                DailyMixes.find(albumId)?.let { daily ->
+                    val mix = SkipMemory.mixKey(daily.album)
+                    return Blocklist.allowed(daily.songs).map { it.item(mix) } to 0
+                }
                 val songs = api.album(albumId).songs
                 val seed = songs.randomOrNull() ?: return null
                 return mix(seed, mixSize) to 0
