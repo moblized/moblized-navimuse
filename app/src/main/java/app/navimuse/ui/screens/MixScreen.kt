@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,7 @@ import app.navimuse.ui.components.EmptyBox
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.LoadBox
 import app.navimuse.ui.components.LocalUi
+import app.navimuse.ui.components.MenuItem
 import app.navimuse.ui.components.SongRow
 import app.navimuse.ui.components.rememberArtColor
 import app.navimuse.ui.components.rememberLoad
@@ -66,7 +68,10 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
     val loaded = rememberLoad("mix", seed.key) { vm.mix(seed, fresh).also { fresh = false } }
     Column(Modifier.fillMaxSize()) {
         FloatingTopBar(seed.kind, solid = true, onBack = onBack)
-        LoadBox(loaded) { mix ->
+        LoadBox(loaded) { loadedMix ->
+            // Songs hidden from this Daily Mix here leave its list at once (Undo puts them back).
+            var hidden by remember(loadedMix) { mutableStateOf(emptySet<String>()) }
+            val mix = if (hidden.isEmpty()) loadedMix else loadedMix.copy(songs = loadedMix.songs.filterNot { it.id in hidden })
             // The covers further down, before you get there.
             LaunchedEffect(mix) { vm.prefetchCovers(mix.songs) }
             val cover = (seed as? MixSeed.FromAlbum)?.album?.coverArt ?: mix.first.coverArt
@@ -148,7 +153,20 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
                     if (!mix.found) EmptyBox("No songs came back for this radio. Try New mix in a moment.")
                 }
                 itemsIndexed(mix.songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                    SongRow(s, onPlay = { vm.playMix(mix, i) }, isCurrent = player.current?.song?.id == s.id)
+                    val key = mix.context
+                    // A Daily Mix's songs can be hidden from it, like Spotify's "Hide song".
+                    val hide: (@Composable (close: () -> Unit) -> Unit)? = if (key == null) {
+                        null
+                    } else {
+                        { close ->
+                            MenuItem("Hide in this mix", Icons.Filled.RemoveCircleOutline) {
+                                close()
+                                hidden = hidden + s.id
+                                vm.hideInMix(s, key) { hidden = hidden - s.id }
+                            }
+                        }
+                    }
+                    SongRow(s, onPlay = { vm.playMix(mix, i) }, isCurrent = player.current?.song?.id == s.id, extraMenu = hide)
                 }
             }
         }

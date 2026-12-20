@@ -2,6 +2,7 @@ package app.navimuse
 
 import app.navimuse.mixes.DailyMixes
 import app.navimuse.mixes.DailyMixes.Day
+import app.navimuse.mixes.DailyMixes.MixArtist
 import app.navimuse.mixes.DailyMixes.Saved
 import app.navimuse.net.Album
 import app.navimuse.net.Song
@@ -108,5 +109,77 @@ class DailyMixesTest {
         // The original file: its size, or its bit rate when the size isn't known.
         assertEquals(31_000_000L, DailyMixes.estimateBytes(song("s", size = 31_000_000), 0))
         assertEquals(200L * 900 * 125, DailyMixes.estimateBytes(song("s"), 0))
+    }
+
+    private fun mix(lead: String, vararg others: String, key: String = "dm:ar-$lead") = Saved(
+        album(lead.lowercase(), lead),
+        listOf(song("s-$lead")),
+        key = key,
+        artists = (listOf(lead) + others).map { MixArtist("ar-$it", "ar-$it", it) },
+    )
+
+    @Test
+    fun todaysMixesCarryOnFromYesterdays() {
+        val yesterday = listOf(
+            mix("HARDY", "Morgan Wallen"),
+            mix("Skillet", "Breaking Benjamin", "Three Days Grace"),
+            mix("Muse"),
+        )
+        val today = listOf(
+            // Same main artist: the same mix.
+            mix("HARDY", "Luke Combs"),
+            // Breaking Benjamin is played most now, but it's mostly yesterday's Skillet mix: it keeps its key.
+            mix("Breaking Benjamin", "Skillet", "Three Days Grace"),
+            // New today.
+            mix("Adele"),
+        )
+        val carried = DailyMixes.carryOn(today, yesterday)
+        assertEquals(listOf("dm:ar-HARDY", "dm:ar-Skillet", "dm:ar-Adele"), carried.map { it.first.key })
+        assertEquals(listOf("HARDY", "Skillet", null), carried.map { it.second?.album?.artist })
+        // Yesterday's mix from before mixes had keys still carries on.
+        val old = listOf(Saved(album("h", "HARDY"), listOf(song("x"))))
+        assertEquals("HARDY", DailyMixes.carryOn(listOf(mix("HARDY")), old).single().second?.album?.artist)
+    }
+
+    @Test
+    fun twoMixesNeverShareAKey() {
+        val yesterday = listOf(mix("Skillet", "Breaking Benjamin"))
+        val today = listOf(mix("Breaking Benjamin", "Skillet"), mix("Skillet", key = "dm:ar-Skillet"))
+        val keys = DailyMixes.carryOn(today, yesterday).map { it.first.key }
+        assertEquals(2, keys.toSet().size)
+    }
+
+    @Test
+    fun aGroupedMixComesBackFromThePhone() {
+        val day = Day(
+            "2026-12-20",
+            home = listOf(mix("HARDY", "Morgan Wallen").copy(albums = listOf("al-1", "al-2"), label = "Country")),
+        )
+        assertEquals(day, DailyMixes.fromJson(DailyMixes.toJson(day)))
+    }
+
+    @Test
+    fun aMixNamesItsArtists() {
+        assertEquals("HARDY, Morgan Wallen, Luke Combs and more", DailyMixes.artistLine(mix("HARDY", "Morgan Wallen", "Luke Combs", "Riley Green")))
+        assertEquals("HARDY and more", DailyMixes.artistLine(mix("HARDY")))
+        // One made from an album's page: none.
+        assertNull(DailyMixes.artistLine(Saved(album("a1", "Skillet"), listOf(song("s1")))))
+    }
+
+    @Test
+    fun aHiddenSongLeavesTodaysMixAndUndoPutsItBack() {
+        val hardy = mix("HARDY").copy(songs = listOf(song("a"), song("b"), song("c")))
+        val skillet = mix("Skillet").copy(songs = listOf(song("b"), song("d")))
+        val day = Day("2026-12-20", home = listOf(hardy, skillet))
+        val (without, at) = DailyMixes.dropIn(day, "dm:ar-HARDY", "b")
+        assertEquals(listOf("a", "c"), without.home[0].songs.map { it.id })
+        // Only that mix: the Skillet mix still has it.
+        assertEquals(listOf("b", "d"), without.home[1].songs.map { it.id })
+        assertEquals(1, at)
+        val back = DailyMixes.restoreIn(without, "dm:ar-HARDY", song("b"), at!!)
+        assertEquals(day, back)
+        // A mix is never left empty.
+        val one = Day("2026-12-20", home = listOf(mix("Muse")))
+        assertEquals(one to null, DailyMixes.dropIn(one, "dm:ar-Muse", "s-Muse"))
     }
 }

@@ -696,8 +696,7 @@ class PlaybackService : MediaLibraryService() {
                 val albumId = mediaId.removePrefix(MediaIds.MIX_ALBUM_PREFIX)
                 // Today's Daily Mix from this album, as the app shows it.
                 DailyMixes.find(albumId)?.let { daily ->
-                    val mix = SkipMemory.mixKey(daily.album)
-                    return Blocklist.allowed(daily.songs).map { it.item(mix) } to 0
+                    return Blocklist.allowed(daily.songs).map { it.item(daily.mixKey) } to 0
                 }
                 val songs = api.album(albumId).songs
                 val seed = songs.randomOrNull() ?: return null
@@ -744,7 +743,7 @@ class PlaybackService : MediaLibraryService() {
                             playableAction(
                                 MediaIds.MIX_ALBUM_PREFIX + m.album.id,
                                 "Daily Mix ${i + 1}",
-                                "${m.album.artist} · ${m.album.name}",
+                                DailyMixes.artistLine(m) ?: "${m.album.artist} · ${m.album.name}",
                                 api.coverUrl(m.album.coverArt, 300)?.let(Uri::parse),
                             ),
                         )

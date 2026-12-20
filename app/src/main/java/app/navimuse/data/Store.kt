@@ -44,6 +44,12 @@ data class Settings(
     val skipLearning: Boolean = true,
     /** How much each skip counts: 1 gentle, 2 normal, 3 strong. */
     val skipStrength: Int = 2,
+    /** Daily Mixes group artists that sound alike, one mix per group (off: one artist per mix). */
+    val mixGroups: Boolean = true,
+    /** Percent of each Daily Mix that's songs you know; the rest are new to you. */
+    val mixFamiliar: Int = 60,
+    /** Percent of each Daily Mix that changes from one day to the next. */
+    val mixChange: Int = 50,
     /** Delete songs for good once they've been in the NAS Trash for 30 days. */
     val trashAutoEmpty: Boolean = true,
     /** Quality songs are saved at for offline play. */
@@ -263,6 +269,9 @@ class Store(context: Context) {
         sameVolume = prefs.getBoolean("sameVolume", true),
         skipLearning = prefs.getBoolean("skipLearning", true),
         skipStrength = prefs.getInt("skipStrength", 2).coerceIn(1, 3),
+        mixGroups = prefs.getBoolean("mixGroups", true),
+        mixFamiliar = prefs.getInt("mixFamiliar", 60).coerceIn(0, 100),
+        mixChange = prefs.getInt("mixChange", 50).coerceIn(0, 100),
         trashAutoEmpty = prefs.getBoolean("trashAutoEmpty", true),
         downloadQuality = enumOr(prefs.getString("downloadQuality", null), Quality.ORIGINAL),
         downloadWifiOnly = prefs.getBoolean("downloadWifiOnly", true),
@@ -296,6 +305,9 @@ class Store(context: Context) {
             .putBoolean("sameVolume", s.sameVolume)
             .putBoolean("skipLearning", s.skipLearning)
             .putInt("skipStrength", s.skipStrength)
+            .putBoolean("mixGroups", s.mixGroups)
+            .putInt("mixFamiliar", s.mixFamiliar)
+            .putInt("mixChange", s.mixChange)
             .putBoolean("trashAutoEmpty", s.trashAutoEmpty)
             .putString("downloadQuality", s.downloadQuality.name)
             .putBoolean("downloadWifiOnly", s.downloadWifiOnly)

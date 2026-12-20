@@ -50,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
@@ -478,6 +479,7 @@ fun NowPlayingScreen(vm: AppViewModel, onClose: () -> Unit) {
             vm,
             song,
             starred,
+            mix = state.current?.mix,
             onDismiss = { menu = false },
             lyrics = if (info?.lyrics == true) (if (showLyrics) "Hide lyrics" else "Lyrics") to { showLyrics = !showLyrics } else null,
             soundEffects = soundEffects,
@@ -497,6 +499,7 @@ private fun NowPlayingMenu(
     vm: AppViewModel,
     song: Song,
     starred: Boolean,
+    mix: String?,
     onDismiss: () -> Unit,
     lyrics: Pair<String, () -> Unit>?,
     soundEffects: (() -> Unit)?,
@@ -538,6 +541,8 @@ private fun NowPlayingMenu(
             song.artistId?.let { id -> SheetItem("Go to artist", Icons.Filled.Mic, pick { ui.navigate(Route.ArtistPage(id)) }) }
             lyrics?.let { (label, toggle) -> SheetItem(label, Icons.Filled.FormatQuote, pick(toggle)) }
             soundEffects?.let { open -> SheetItem("Sound effects", Icons.Filled.GraphicEq, pick(open)) }
+            // Playing from a Daily Mix: that mix never picks it again (the next song plays).
+            mix?.let { key -> SheetItem("Hide in this Daily Mix", Icons.Filled.RemoveCircleOutline, pick { vm.hideInMix(song, key) }) }
             SheetItem("Block track", Icons.Filled.Block, pick { vm.blockSong(song) })
             SheetItem("Block artist", Icons.Filled.Block, pick { vm.blockArtist(song) })
         }

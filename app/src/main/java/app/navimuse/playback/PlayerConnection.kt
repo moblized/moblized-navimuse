@@ -10,6 +10,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import app.navimuse.NaviMuseApp
+import app.navimuse.mixes.SkipMemory
 import app.navimuse.net.Song
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,8 +18,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** A song in the queue; [autoplay] when autoplay radio added it to keep the music going. */
-data class QueueEntry(val index: Int, val song: Song, val artworkUrl: String?, val autoplay: Boolean = false)
+/**
+ * A song in the queue; [autoplay] when autoplay radio added it to keep the music going; [mix]: the
+ * Daily Mix it's playing from (its key), if it is.
+ */
+data class QueueEntry(val index: Int, val song: Song, val artworkUrl: String?, val autoplay: Boolean = false, val mix: String? = null)
 
 data class PlayerUiState(
     val connected: Boolean = false,
@@ -258,7 +262,13 @@ class PlayerConnection(private val app: NaviMuseApp) {
         val index = c.currentMediaItemIndex
         val currentItem = c.currentMediaItem
         val current = currentItem?.toSong()?.let {
-            QueueEntry(index, it, currentItem.mediaMetadata.artworkUri?.toString(), MediaIds.isAutoplay(currentItem.mediaId))
+            QueueEntry(
+                index,
+                it,
+                currentItem.mediaMetadata.artworkUri?.toString(),
+                MediaIds.isAutoplay(currentItem.mediaId),
+                MediaIds.contextOf(currentItem.mediaId)?.takeIf(SkipMemory::isMixKey),
+            )
         }
         _state.update {
             it.copy(

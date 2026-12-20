@@ -29,6 +29,8 @@ data class Song(
     val size: Long = 0,
     /** Tagged explicit (OpenSubsonic explicitStatus). */
     val explicit: Boolean = false,
+    /** Times you've played it, when the server says (Navidrome does). */
+    val playCount: Int = 0,
 )
 
 data class Album(
@@ -42,6 +44,8 @@ data class Album(
     val year: Int,
     val genre: String?,
     val starred: Boolean,
+    /** Times you've played it, when the server says (Navidrome does). */
+    val playCount: Int = 0,
 )
 
 data class Artist(
