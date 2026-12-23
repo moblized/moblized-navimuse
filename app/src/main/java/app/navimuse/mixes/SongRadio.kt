@@ -39,10 +39,16 @@ object SongRadio {
         else -> parts.dropLast(1).joinToString(", ") + " and " + parts.last()
     }
 
-    suspend fun picks(api: SubsonicClient, seed: Song, size: Int, exclude: Set<String> = emptySet()): Picks {
+    /**
+     * Songs to follow [seed]. Ones of a kind of music that clashes with its own are left out, even
+     * if AudioMuse-AI says they sound alike. [anything]: rather than run short, any song from your
+     * library (a radio keeps playing; a mix is better shorter than with songs that don't fit).
+     */
+    suspend fun picks(api: SubsonicClient, seed: Song, size: Int, exclude: Set<String> = emptySet(), anything: Boolean = true): Picks {
         val skip = exclude + seed.id
         fun clean(songs: List<Song>) = Blocklist.allowed(songs).filter { it.id !in skip }.distinctBy { it.id }
-        val sound = clean(runCatching { api.similarSongs(seed.id, size) }.getOrDefault(emptyList()))
+        fun fitting(songs: List<Song>) = clean(songs).filterNot { TasteGroups.clashes(it.genre, listOf(seed.genre)) }
+        val sound = fitting(runCatching { api.similarSongs(seed.id, size + size / 2) }.getOrDefault(emptyList()))
         if (sound.size >= size) return Picks(sound.take(size), analysed = true)
         // Too few (or none): the artist's radio, their own songs and the genre take turns.
         val more = coroutineScope {
@@ -50,12 +56,12 @@ object SongRadio {
             val own = async { seed.artistId?.let { id -> runCatching { ownSongs(api, id) }.getOrNull() }.orEmpty() }
             val genre = seed.genre ?: runCatching { api.song(seed.id)?.genre }.getOrNull()
             val inGenre = async { genre?.takeIf { it.isNotBlank() }?.let { g -> runCatching { api.randomSongs(size, g) }.getOrNull() }.orEmpty() }
-            Triple(clean(radio.await()), clean(own.await()).shuffled().take(OWN_SONGS), clean(inGenre.await())) to genre
+            Triple(fitting(radio.await()), clean(own.await()).shuffled().take(OWN_SONGS), clean(inGenre.await())) to genre
         }
         val (pools, genre) = more
         val (radio, own, inGenre) = pools
         var out = fill(sound, size, takeTurns(radio, own, inGenre))
-        val library = out.size < size
+        val library = anything && out.size < size
         if (library) out = fill(out, size, clean(runCatching { api.randomSongs(size) }.getOrDefault(emptyList())))
         val madeOf = listOfNotNull(
             when {

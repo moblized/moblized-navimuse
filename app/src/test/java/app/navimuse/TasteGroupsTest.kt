@@ -92,6 +92,21 @@ class TasteGroupsTest {
     }
 
     @Test
+    fun countryHasNoPlaceInAMetalMix() {
+        assertTrue(TasteGroups.clashes("Country", listOf("Neue Deutsche Härte", "Industrial Metal")))
+        assertTrue(TasteGroups.clashes("Contemporary Country", listOf("Metal", "Gothic Rock")))
+        assertFalse(TasteGroups.clashes("Hard Rock", listOf("Industrial Metal")))
+        assertFalse(TasteGroups.clashes("Country", listOf("Metal", "Americana")))
+        // Without tags to go by, nothing clashes.
+        assertFalse(TasteGroups.clashes(null, listOf("Metal")))
+        assertFalse(TasteGroups.clashes("Country", listOf(null, "Anime Songs")))
+        // Not even when AudioMuse-AI says the artists sound alike.
+        val tastes = listOf(taste("Eisbrecher", 50.0, "Industrial Metal"), taste("Kane Brown", 30.0, "Country"))
+        val sounds = mapOf("ar-Eisbrecher" to setOf("ar-Kane Brown"))
+        assertEquals(listOf(listOf("Eisbrecher"), listOf("Kane Brown")), names(TasteGroups.group(tastes, sounds)))
+    }
+
+    @Test
     fun aFullMixStartsAnotherOfTheSameKind() {
         val tastes = (1..5).map { taste("Country $it", 10.0 - it, "Country") }
         assertEquals(
