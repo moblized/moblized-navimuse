@@ -139,6 +139,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         // Songs deleted away from home: keep checking (on Wi-Fi) until they're in the Trash.
         app.navimuse.data.TrashQueue.init(this)
         app.navimuse.data.ImportFillIns.init(this)
+        app.navimuse.data.FollowedPlaylists.init(this)
         app.navimuse.mixes.DailyMixes.init(this, store.server()?.let { "${it.username}@${it.baseUrl}" })
         // Songs marked because they wouldn't play (NaviMuse no longer looks for those): only the
         // ones you deleted stay hidden.
@@ -150,6 +151,8 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         UpdateWorker.schedule(this, _settings.value.autoUpdate)
         // Each morning: the day's Daily Mixes, made and cached before you open the app.
         app.navimuse.mixes.DailyMixWorker.schedule(this)
+        // Playlists that follow one on TIDAL get its new songs, with the app closed too.
+        app.navimuse.follow.FollowWorker.schedule(this)
         Updater.restoreReady(this)
     }
 
