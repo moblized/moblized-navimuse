@@ -448,7 +448,7 @@ private fun PlaybackSettings(vm: AppViewModel) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text("Hidden songs", style = MaterialTheme.typography.bodyLarge)
         Text(
-            "Hide a song in a Daily Mix (its menu on the mix's page, or More while it plays) and that mix never plays it " +
+            "Hide a song in a Daily Mix or a playlist's mix (its menu on the mix's page, or More while it plays) and that mix never plays it " +
                 "again; your other mixes still can. " +
                 when (hiddenSongs) {
                     0 -> "None hidden."
@@ -470,10 +470,10 @@ private fun PlaybackSettings(vm: AppViewModel) {
             Text("Bring them all back")
         }
     }
-    // Daily Mixes learn from what you skip in them.
+    // Daily Mixes and playlist mixes learn from what you skip in them.
     SwitchRow(
-        "Daily Mixes learn from skips",
-        "Skip a song in a Daily Mix and that mix is less likely to pick it again; the more you skip it, the less " +
+        "Mixes learn from skips",
+        "Skip a song in a Daily Mix or a playlist's mix and that mix is less likely to pick it again; the more you skip it, the less " +
             "likely. Letting it play takes one skip back. Each mix remembers its own.",
         settings.skipLearning,
     ) { on -> vm.updateSettings { it.copy(skipLearning = on) } }

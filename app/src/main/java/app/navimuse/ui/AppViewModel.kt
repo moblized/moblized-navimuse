@@ -30,6 +30,7 @@ import app.navimuse.mixes.DailyMixCache
 import app.navimuse.net.CoverPrefetch
 import app.navimuse.mixes.DailyMixes
 import app.navimuse.mixes.HiddenInMixes
+import app.navimuse.mixes.PlaylistMix
 import app.navimuse.data.SongLists
 import app.navimuse.data.SongMatch
 import app.navimuse.data.TitleWords
@@ -698,7 +699,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Hides [song] from the Daily Mix known as [mix] (Spotify's "Hide song"): that mix never picks
+     * Hides [song] from the Daily Mix or playlist mix known as [mix] (Spotify's "Hide song"): that mix never picks
      * it again, and it leaves today's. Playing from that mix now, the next song plays. [undone]
      * runs if you tap Undo (the mix page puts the song back in its list).
      */
@@ -723,19 +724,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Brings back every song the account hid from its Daily Mixes. */
     fun bringBackHiddenSongs() {
         HiddenInMixes.forget(accountKey())
-        say("Hidden songs can play in your Daily Mixes again, from tomorrow's.")
+        say("Hidden songs can play in your mixes again, from the next ones made.")
     }
 
     /** Forgets the Daily Mix skips of the account in use. */
     fun forgetMixSkips() {
         SkipMemory.forget(accountKey())
-        say("Forgot your Daily Mix skips. Tomorrow's mixes start fresh.")
+        say("Forgot your mix skips. The next mixes made start fresh.")
     }
 
-    /** How many songs have skips in the account's Daily Mixes. */
+    /** How many songs have skips in the account's mixes. */
     fun mixSkipCount(): Int = SkipMemory.skippedSongs(accountKey())
 
-    /** Song radios and surprises made this session, so going back to one shows the same songs. */
+    /** Song radios, playlist mixes and surprises made this session, so going back to one shows the same songs. */
     private val mixes = HashMap<String, Mix>()
 
     /**
@@ -758,17 +759,83 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val info = DailyInfo(number?.plus(1), saved.mixKey, DailyMixes.artistLine(saved), saved.label)
             return Mix(seed, saved.songs.first(), saved.songs, daily = info)
         }
+        if (seed is MixSeed.FromPlaylist) return playlistMix(seed, fresh)
         if (!fresh) synchronized(mixes) { mixes[seed.key] }?.let { return it }
         val first = when (seed) {
             is MixSeed.FromSong -> seed.song
             is MixSeed.Surprise -> Blocklist.allowed(api().randomSongs(5)).firstOrNull()
                 ?: throw IllegalStateException("Your library has no songs to start a mix from.")
-            is MixSeed.FromAlbum -> error("handled above")
+            is MixSeed.FromAlbum, is MixSeed.FromPlaylist -> error("handled above")
         }
         val picks = SongRadio.picks(api(), first, mixSize())
         val mix = Mix(seed, first, listOf(first) + picks.songs, picks.note)
         synchronized(mixes) { mixes[seed.key] = mix }
         return mix
+    }
+
+    /**
+     * The mix of [seed]'s playlist: songs that fit all of it and aren't in it. Kept for this
+     * session; a [fresh] one leaves most of the last one's songs out.
+     */
+    private suspend fun playlistMix(seed: MixSeed.FromPlaylist, fresh: Boolean): Mix {
+        val hidden = HiddenInMixes.hiddenIn(accountKey(), SkipMemory.playlistKey(seed.playlist.id))
+        val last = synchronized(mixes) { mixes[seed.key] }
+        if (!fresh && last != null) {
+            // Songs hidden since then stay out.
+            val left = last.songs.filterNot { it.id in hidden }
+            if (left.isNotEmpty()) return if (left.size == last.songs.size) last else last.copy(first = left.first(), songs = left)
+        }
+        val songs = api().playlist(seed.playlist.id).songs
+        if (songs.isEmpty()) throw IllegalStateException("This playlist is empty, so there's nothing to make a mix from.")
+        val before = last?.songs.orEmpty().map { it.id }.toSet()
+        val made = PlaylistMix.make(api(), songs, mixSize(), playlistKeep(seed.playlist.id), before)
+        // Nothing came back: just one of its songs, so the page says so.
+        val mix = Mix(seed, made.songs.firstOrNull() ?: songs.first(), made.songs.ifEmpty { songs.take(1) }, made.note)
+        if (made.songs.isNotEmpty()) synchronized(mixes) { mixes[seed.key] = mix }
+        return mix
+    }
+
+    /** How likely a song stays in a playlist's mix: never if you hid it there, less the more you skipped it. */
+    private fun playlistKeep(playlistId: String): (String) -> Double {
+        val account = accountKey()
+        val key = SkipMemory.playlistKey(playlistId)
+        val hidden = HiddenInMixes.hiddenIn(account, key)
+        val factor = skipFactor()
+        return { id ->
+            when {
+                id in hidden -> 0.0
+                factor == null -> 1.0
+                else -> SkipMemory.keepChance(SkipMemory.count(account, key, id), factor)
+            }
+        }
+    }
+
+    /** Songs to suggest for each playlist, by account and playlist, best first (more than it shows at once). */
+    private val suggested = HashMap<String, List<Song>>()
+
+    /** Every song suggested for each playlist this session, so asking for others brings new ones. */
+    private val suggestedBefore = HashMap<String, Set<String>>()
+
+    /** You can add to [p]: it's yours, and AudioMuse-AI won't replace it. */
+    fun canAddTo(p: Playlist): Boolean = p.ownedBy(login.value?.username) && !p.isAudioMuseManaged
+
+    /**
+     * A few songs that fit [playlist] (whose songs are [songs]) to add to it. The same ones until
+     * you add them or ask for [others].
+     */
+    suspend fun suggestedSongs(playlist: Playlist, songs: List<Song>, others: Boolean = false): List<Song> {
+        val key = "${accountKey()}|${playlist.id}"
+        val inIt = songs.map { it.id }.toSet()
+        val (had, before) = synchronized(suggested) { suggested[key].orEmpty() to suggestedBefore[key].orEmpty() }
+        val waiting = Blocklist.allowed(had).filter { it.id !in inIt }.drop(if (others) SUGGESTED else 0)
+        val next = waiting.ifEmpty {
+            PlaylistMix.make(api(), songs, SUGGESTED * 4, playlistKeep(playlist.id), before).songs
+        }
+        synchronized(suggested) {
+            suggested[key] = next
+            suggestedBefore[key] = before + next.map { it.id }
+        }
+        return next.take(SUGGESTED)
     }
 
     /** Plays a mix from its page. */
@@ -778,7 +845,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             index,
             shuffle,
             from = PlaySource(mix.name, Route.MixPage(mix.seed)),
-            // A Daily Mix's songs carry which mix they're in, so skipping or hiding one is remembered for it.
+            // A Daily or playlist mix's songs carry which mix they're in, so skipping or hiding one is remembered for it.
             context = mix.context,
         )
 
@@ -2074,6 +2141,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** Suggested songs shown at the bottom of a playlist at once. */
+        private const val SUGGESTED = 8
+
         /** How long an admin's unlock shows the hidden settings on a non-admin's phone. */
         const val UNLOCK_MINUTES = 10
 

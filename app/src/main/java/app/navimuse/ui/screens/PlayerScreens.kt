@@ -541,8 +541,8 @@ private fun NowPlayingMenu(
             song.artistId?.let { id -> SheetItem("Go to artist", Icons.Filled.Mic, pick { ui.navigate(Route.ArtistPage(id)) }) }
             lyrics?.let { (label, toggle) -> SheetItem(label, Icons.Filled.FormatQuote, pick(toggle)) }
             soundEffects?.let { open -> SheetItem("Sound effects", Icons.Filled.GraphicEq, pick(open)) }
-            // Playing from a Daily Mix: that mix never picks it again (the next song plays).
-            mix?.let { key -> SheetItem("Hide in this Daily Mix", Icons.Filled.RemoveCircleOutline, pick { vm.hideInMix(song, key) }) }
+            // Playing from a Daily or playlist mix: that mix never picks it again (the next song plays).
+            mix?.let { key -> SheetItem("Hide in this mix", Icons.Filled.RemoveCircleOutline, pick { vm.hideInMix(song, key) }) }
             SheetItem("Block track", Icons.Filled.Block, pick { vm.blockSong(song) })
             SheetItem("Block artist", Icons.Filled.Block, pick { vm.blockArtist(song) })
         }

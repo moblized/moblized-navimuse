@@ -31,6 +31,8 @@ data class Song(
     val explicit: Boolean = false,
     /** Times you've played it, when the server says (Navidrome does). */
     val playCount: Int = 0,
+    /** When you last played it (epoch ms), when the server says; 0: never, or not known. */
+    val lastPlayed: Long = 0,
 )
 
 data class Album(

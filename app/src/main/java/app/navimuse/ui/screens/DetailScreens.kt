@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +53,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +67,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.navimuse.net.Song
+import app.navimuse.net.Playlist
+import app.navimuse.net.PlaylistDetail
 import app.navimuse.playback.Dolby
 import app.navimuse.ui.components.QualityBadge
 import app.navimuse.net.SubsonicClient
@@ -78,7 +85,9 @@ import app.navimuse.ui.components.DownloadAction
 import app.navimuse.ui.components.EmptyBox
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.InfoCard
+import app.navimuse.ui.components.Load
 import app.navimuse.ui.components.LoadBox
+import app.navimuse.ui.components.Loaded
 import app.navimuse.ui.components.LocalUi
 import app.navimuse.ui.components.MenuItem
 import app.navimuse.ui.components.SectionHeader
@@ -89,9 +98,12 @@ import app.navimuse.ui.components.rememberArtColor
 import app.navimuse.ui.components.rememberLoad
 import app.navimuse.ui.components.stageColor
 import app.navimuse.ui.formatTotal
+import app.navimuse.ui.friendly
+import app.navimuse.ui.icons.Icon
 import app.navimuse.ui.theme.ArtShape
 import app.navimuse.ui.theme.accent
 import app.navimuse.ui.theme.isDark
+import kotlinx.coroutines.CancellationException
 
 /** True once the page's header has scrolled out from under the top bar. */
 @Composable
@@ -375,7 +387,11 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
     val ui = LocalUi.current
     val player by vm.playerState.collectAsState()
     val version by vm.playlistsVersion.collectAsState()
-    val loaded = rememberLoad(playlistId, version, cache = "playlist", freshMs = 0) { vm.api().playlist(playlistId) }
+    val latest = rememberLoad(playlistId, version, cache = "playlist", freshMs = 0) { vm.api().playlist(playlistId) }
+    // Adding a song loads the playlist again: it stays on screen meanwhile.
+    var last by remember(playlistId) { mutableStateOf<PlaylistDetail?>(null) }
+    LaunchedEffect(latest.value) { latest.value?.let { last = it } }
+    val loaded = last?.takeIf { latest.state is Load.Loading }?.let { Loaded(Load.Ok(it), latest.retry) } ?: latest
     var deleting by remember { mutableStateOf(false) }
     loaded.value?.playlist?.let { p ->
         if (deleting) {
@@ -430,8 +446,8 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
                             onRemove = { vm.setPlaylistAutoDownload(p, songs, false) },
                         )
                         if (songs.isNotEmpty()) {
-                            // Radio from one of its songs, playing at once.
-                            CircleAction(Icons.Filled.Radio, "Playlist radio") { vm.songRadio(songs.random()) }
+                            // Songs that fit all of it (not just one of its songs) and aren't in it.
+                            CircleAction(Icons.Filled.AutoAwesome, "Playlist mix") { ui.navigate(Route.MixPage(MixSeed.FromPlaylist(p))) }
                         }
                         CircleAction(Icons.Filled.ContentCopy, "Copy playlist") {
                             ui.saveAsPlaylist(songs, "${app.navimuse.net.PlaylistNames.pretty(p.name)} copy")
@@ -448,6 +464,81 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
                 if (songs.isEmpty()) item { EmptyBox("This playlist is empty.") }
                 itemsIndexed(songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
                     SongRow(s, onPlay = { vm.play(songs, i, from = from) }, isCurrent = player.current?.song?.id == s.id)
+                }
+                if (songs.isNotEmpty() && vm.canAddTo(p)) {
+                    item(key = "suggested") { SuggestedSongs(vm, p, songs, player.current?.song?.id) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Songs that fit [playlist] (see PlaylistMix), each with a button to add it. At the bottom of its
+ * page, so they're only looked for once you scroll down there.
+ */
+@Composable
+private fun SuggestedSongs(vm: AppViewModel, playlist: Playlist, songs: List<Song>, playing: String?) {
+    var found by remember(playlist.id) { mutableStateOf<List<Song>?>(null) }
+    var problem by remember(playlist.id) { mutableStateOf<String?>(null) }
+    // Added ones leave the list at once, before the playlist has loaded again.
+    var added by remember(playlist.id) { mutableStateOf(emptySet<String>()) }
+    var others by remember(playlist.id) { mutableStateOf(false) }
+    var round by remember(playlist.id) { mutableIntStateOf(0) }
+    LaunchedEffect(playlist.id, songs, round) {
+        val more = others
+        others = false
+        problem = null
+        try {
+            found = vm.suggestedSongs(playlist, songs, more)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            problem = friendly(e)
+        }
+    }
+    val shown = found?.filterNot { it.id in added }
+    Column(Modifier.fillMaxWidth()) {
+        SectionHeader(
+            "Suggested songs",
+            action = if (found != null || problem != null) "Refresh" else null,
+            onAction = {
+                others = problem == null
+                found = null
+                round++
+            },
+        )
+        val message = when {
+            problem != null -> problem
+            shown == null -> null
+            shown.isEmpty() -> "Nothing to suggest right now. AudioMuse-AI may not have analysed these songs yet."
+            else -> "They sound like this playlist. Tap + to add one."
+        }
+        if (message == null) {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
+        }
+        val from = AppViewModel.PlaySource("Suggested for ${playlist.name}", Route.PlaylistPage(playlist.id))
+        val list = shown.orEmpty()
+        list.forEachIndexed { i, s ->
+            key(s.id) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SongRow(s, onPlay = { vm.play(list, i, from = from) }, modifier = Modifier.weight(1f), isCurrent = playing == s.id)
+                    IconButton(
+                        onClick = {
+                            added = added + s.id
+                            vm.addToPlaylist(playlist, listOf(s))
+                        },
+                        modifier = Modifier.padding(end = 8.dp),
+                    ) {
+                        Icon(Icons.Filled.AddCircleOutline, "Add to ${playlist.name}", tint = MaterialTheme.colorScheme.accent)
+                    }
                 }
             }
         }

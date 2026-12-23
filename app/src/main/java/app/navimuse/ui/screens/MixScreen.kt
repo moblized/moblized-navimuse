@@ -57,7 +57,7 @@ import app.navimuse.ui.formatTotal
 import app.navimuse.ui.icons.Icon
 
 /**
- * A mix as a page, Spotify-style: a Daily Mix, a song radio or a surprise. Nothing plays until you
+ * A mix as a page, Spotify-style: a Daily Mix, a playlist's mix, a song radio or a surprise. Nothing plays until you
  * press Play (or tap a song). "New mix" makes another one from the same start.
  */
 @Composable
@@ -74,7 +74,11 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
             val mix = if (hidden.isEmpty()) loadedMix else loadedMix.copy(songs = loadedMix.songs.filterNot { it.id in hidden })
             // The covers further down, before you get there.
             LaunchedEffect(mix) { vm.prefetchCovers(mix.songs) }
-            val cover = (seed as? MixSeed.FromAlbum)?.album?.coverArt ?: mix.first.coverArt
+            val cover = when (seed) {
+                is MixSeed.FromAlbum -> seed.album.coverArt
+                is MixSeed.FromPlaylist -> seed.playlist.coverArt
+                else -> null
+            } ?: mix.first.coverArt
             val wash = stageColor(rememberArtColor(cover, mix.name), MaterialTheme.colorScheme.background.luminance() < 0.5f)
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
                 item {
@@ -150,11 +154,11 @@ fun MixScreen(vm: AppViewModel, seed: MixSeed, onBack: () -> Unit) {
                             loaded.retry()
                         }
                     }
-                    if (!mix.found) EmptyBox("No songs came back for this radio. Try New mix in a moment.")
+                    if (!mix.found) EmptyBox("No songs came back for this mix. Try New mix in a moment.")
                 }
                 itemsIndexed(mix.songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
                     val key = mix.context
-                    // A Daily Mix's songs can be hidden from it, like Spotify's "Hide song".
+                    // A Daily or playlist mix's songs can be hidden from it, like Spotify's "Hide song".
                     val hide: (@Composable (close: () -> Unit) -> Unit)? = if (key == null) {
                         null
                     } else {

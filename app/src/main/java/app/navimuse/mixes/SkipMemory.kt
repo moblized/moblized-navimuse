@@ -9,7 +9,7 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 /**
- * Songs you skip in a Daily Mix, so that mix plays them less: each skip makes a song less likely
+ * Songs you skip in a Daily Mix (or a playlist's mix), so that mix plays them less: each skip makes a song less likely
  * to be picked for it again ([keepChance]), and each time you let it play counts one skip off.
  * Kept by account and by mix: a mix is known by the artist it's built around (the one you play
  * most in it), so the HARDY mix remembers its skips from day to day, and a skip there doesn't
@@ -43,6 +43,9 @@ object SkipMemory {
 
     /** A Daily Mix's key from the artist it's built around (its most played one). */
     fun mixKeyOf(artistKey: String): String = PREFIX + artistKey.replace('|', '/')
+
+    /** A playlist's mix's key: its skips and hidden songs are remembered like a Daily Mix's. */
+    fun playlistKey(playlistId: String): String = mixKeyOf("playlist:$playlistId")
 
     fun isMixKey(context: String?): Boolean = context?.startsWith(PREFIX) == true
 
