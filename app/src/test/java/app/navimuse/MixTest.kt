@@ -1,6 +1,7 @@
 package app.navimuse
 
 import app.navimuse.net.Album
+import app.navimuse.net.Playlist
 import app.navimuse.net.Song
 import app.navimuse.ui.DailyInfo
 import app.navimuse.ui.Mix
@@ -60,5 +61,20 @@ class MixTest {
         assertEquals("dm:ar-1", page.context)
         // Song radio isn't a Daily Mix.
         assertEquals(null, Mix(MixSeed.FromSong(songs[0]), songs[0], songs).context)
+    }
+
+    @Test
+    fun aPlaylistsMixIsNamedAfterItAndRemembersItsSkips() {
+        val gym = Playlist("pl-1", "Gym", 40, 9000, "me", false, null, null)
+        val songs = listOf(song("s3", "Track Three"), song("s4", "Track Four"))
+        val mix = Mix(MixSeed.FromPlaylist(gym), songs[0], songs)
+        assertEquals("Gym mix", mix.title)
+        assertEquals("Gym mix", mix.name)
+        assertEquals("Songs that fit Gym and aren't in it yet", mix.basedOn)
+        assertEquals("Playlist mix", mix.seed.kind)
+        assertEquals("dm:playlist:pl-1", mix.context)
+        // AudioMuse-AI's own playlists: a readable name, and never one it would delete.
+        val auto = Mix(MixSeed.FromPlaylist(gym.copy(name = "Rock_Fast_automatic")), songs[0], songs)
+        assertEquals("Rock Fast mix", auto.name)
     }
 }

@@ -1,5 +1,6 @@
 package app.navimuse.net
 
+import java.time.OffsetDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,7 +50,11 @@ object Parse {
         size = o.optLong("size"),
         explicit = o.str("explicitStatus").equals("explicit", ignoreCase = true),
         playCount = o.optLong("playCount").toInt(),
+        lastPlayed = o.str("played")?.let(::time) ?: 0,
     )
+
+    /** "2026-12-22T19:58:00Z" (or with an offset) as epoch ms, or null. */
+    private fun time(text: String): Long? = runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
 
     fun album(o: JSONObject) = Album(
         id = o.optString("id"),
