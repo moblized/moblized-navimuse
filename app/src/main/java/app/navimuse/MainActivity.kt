@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Asked for again here: some phones let the manifest's portrait-only be overridden.
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
         // Only on a fresh start: after a rotation the same intent comes back and was already handled.
         if (savedInstanceState == null) handleIntent(intent)
