@@ -244,6 +244,8 @@ fun CollectionPlaylistsScreen(vm: AppViewModel, onBack: () -> Unit) {
                         // A TIDAL link, a pasted list or a file (see ImportScreen).
                         ActionPill("Import", Icons.Filled.Download, Modifier.weight(1f)) { ui.importPlaylist() }
                     }
+                    // Playlists of new music that keep updating from TIDAL.
+                    ActionPill("New releases by genre", Icons.Filled.Add, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { ui.navigate(Route.NewReleases) }
                 }
                 if (automatic.isNotEmpty()) {
                     item {

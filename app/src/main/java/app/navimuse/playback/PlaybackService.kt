@@ -51,6 +51,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import app.navimuse.downloads.Downloads
 import kotlinx.coroutines.cancel
@@ -70,6 +71,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var player: ExoPlayer
     private lateinit var memory: QueueMemory
     private var fades: Fades? = null
+    private val boost = VolumeBoost()
 
     // If the phone's Dolby (or other) decoder can't start, try its next decoder instead of stopping.
     private fun renderers() = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
@@ -108,8 +110,10 @@ class PlaybackService : MediaLibraryService() {
         // Crossfades, and fades on pause, play and skip; the session (app, car, notification)
         // gets the player with those fades.
         Loudness.init(this)
-        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer, ::levelOf, ::userSkipped).also { it.start() }
+        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer, ::levelOf, ::userSkipped, boost::set).also { it.start() }
+        boost.attach(player.audioSessionId)
         watchLoudness()
+        watchDolby()
 
         val open = PendingIntent.getActivity(
             this,
@@ -131,6 +135,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 closeEffects()
                 openEffects(audioSessionId)
+                boost.attach(audioSessionId)
             }
 
             // What's really playing: Dolby Atmos (E-AC-3 JOC), other Dolby, or surround. Remembered,
@@ -140,7 +145,13 @@ class PlaybackService : MediaLibraryService() {
                 val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: return
                 val format = group.getTrackFormat(index)
                 val label = Dolby.fromMime(format.sampleMimeType, format.channelCount) ?: return
-                player.currentMediaItem?.toSong()?.let { Dolby.learn(it, label) }
+                val song = player.currentMediaItem?.toSong() ?: return
+                val news = Dolby.labelFor(song) == null
+                Dolby.learn(song, label)
+                if (!news) return
+                // Only found out now that it's Dolby: its level, or its stereo copy (once per song,
+                // in case that one won't play).
+                if (app.settings.value.dolbyOriginal) fades?.refreshLevel() else if (madeStereo.add(song.id)) refreshDolbyItems()
             }
         })
         // A song that didn't play: first see what the server is sending (see StreamCheck). An error
@@ -364,17 +375,59 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * The level to play [item] at for Same volume for every song: its album's when it's part of an
-     * album played in order, else its own (measured), else a typical song's. Dolby songs (passed
-     * through untouched) and the setting turned off: as they are.
+     * album played in order, else its own (measured), else a typical song's. Dolby and surround
+     * songs, which are often much quieter, are turned up too (more than 1). Turned off: as they are.
      */
     private fun levelOf(item: MediaItem): Float {
-        if (!app.settings.value.sameVolume) return 1f
+        val settings = app.settings.value
         val song = item.toSong() ?: return 1f
-        if (Dolby.labelFor(song) != null) return 1f
+        if (Dolby.labelFor(song) != null) {
+            val lufs = Loudness.dolbyEntry(song.id, stereo = app.bitrateFor(song) != 0)?.lufs
+            return Loudness.dolbyLevel(lufs, settings.sameVolume, settings.dolbyExtraDb)
+        }
+        if (!settings.sameVolume) return 1f
         // Asked for the song now playing, so the songs around it are the queue's.
         val previous = player.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).toSong() }
         val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).toSong() }
         return Loudness.levelFor(song, Loudness.follows(previous, song) || Loudness.follows(song, next))
+    }
+
+    /** Songs swapped for their stereo copy when they turned out to be Dolby. */
+    private val madeStereo = HashSet<String>()
+
+    /** Follows Dolby Atmos being turned on or off, or up, on this device: heard at once. */
+    private fun watchDolby() {
+        scope.launch {
+            app.settings.map { it.dolbyOriginal }.distinctUntilChanged().drop(1).collect {
+                loudnessTried.clear()
+                refreshDolbyItems()
+                fades?.refreshLevel()
+            }
+        }
+        scope.launch {
+            app.settings.map { it.dolbyExtraDb }.distinctUntilChanged().drop(1).collect { fades?.refreshLevel() }
+        }
+    }
+
+    /** Gives the queue's Dolby and surround songs the form they should play in now; the one playing carries on from its spot. */
+    private fun refreshDolbyItems() {
+        val api = app.api() ?: return
+        for (i in 0 until player.mediaItemCount) {
+            val item = player.getMediaItemAt(i)
+            val song = item.toSong() ?: continue
+            if (Dolby.labelFor(song) == null) continue
+            val kbps = app.bitrateFor(song)
+            val key = streamKey(song.id, kbps)
+            if (item.localConfiguration?.customCacheKey == key) continue
+            val next = item.buildUpon().setUri(api.streamUrl(song.id, kbps)).setCustomCacheKey(key).build()
+            if (i == player.currentMediaItemIndex) {
+                val position = player.currentPosition
+                player.replaceMediaItem(i, next)
+                player.seekTo(i, position)
+            } else {
+                player.replaceMediaItem(i, next)
+            }
+        }
     }
 
     /** Measures songs as they're played and cached, and follows the setting being turned on or off. */
@@ -409,14 +462,19 @@ class PlaybackService : MediaLibraryService() {
         val at = player.currentMediaItemIndex.coerceAtLeast(0)
         val songs = ((at - 1)..(at + 5)).filter { it in 0 until count }
             .mapNotNull { player.getMediaItemAt(it).toSong() }
-            .filter { Loudness.get(it.id) == null && it.id !in loudnessTried && Dolby.labelFor(it) == null }
+            .filter {
+                it.id !in loudnessTried &&
+                    (if (Dolby.labelFor(it) != null) Loudness.dolbyEntry(it.id, stereo = app.bitrateFor(it) != 0) else Loudness.get(it.id)) == null
+            }
         if (songs.isEmpty()) return
-        val kbps = app.currentMaxBitRate()
+        val usual = app.currentMaxBitRate()
         measuring = scope.launch(Dispatchers.Default) {
             for (song in songs) {
-                val whole = Downloads.isDownloaded(song.id) || AudioCache.wholeCopyKbps(song.id, kbps) != null
+                val dolby = Dolby.labelFor(song) != null
+                val kbps = if (dolby) app.bitrateFor(song) else usual
+                val whole = Downloads.isDownloaded(song.id) || AudioCache.wholeCopyKbps(song.id, kbps).let { it != null && (!dolby || it == kbps) }
                 if (!whole) continue // not on the phone whole yet: next time
-                val entry = runCatching { Loudness.measure(app, song, kbps) }.getOrNull()
+                val entry = runCatching { Loudness.measure(app, song, kbps, dolby) }.getOrNull()
                 if (entry != null) Loudness.put(song.id, entry)
                 withContext(Dispatchers.Main) { loudnessTried += song.id }
             }
@@ -536,6 +594,7 @@ class PlaybackService : MediaLibraryService() {
         session = null
         fades?.release()
         fades = null
+        boost.release()
         player.release()
         scope.cancel()
         super.onDestroy()

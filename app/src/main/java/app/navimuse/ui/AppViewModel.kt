@@ -24,7 +24,10 @@ import app.navimuse.playback.StreamCheck
 import app.navimuse.data.Duplicates
 import app.navimuse.data.GhostSongs
 import app.navimuse.data.DeviceSetup
+import app.navimuse.data.FollowedPlaylists
 import app.navimuse.data.ImportFillIns
+import app.navimuse.follow.PlaylistFollower
+import kotlinx.coroutines.sync.withLock
 import app.navimuse.data.Store
 import app.navimuse.mixes.DailyMixCache
 import app.navimuse.net.CoverPrefetch
@@ -42,6 +45,7 @@ import app.navimuse.net.NavidromeNative
 import app.navimuse.net.NewAccount
 import app.navimuse.net.ShareLogin
 import app.navimuse.net.TidalClient
+import app.navimuse.net.TidalPlaylistInfo
 import app.navimuse.net.TrashItem
 import app.navimuse.net.NoSuchShare
 import app.navimuse.net.ShareGuess
@@ -169,6 +173,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshDailyMixes()
         // Songs from imports still on their way through Tidarr.
         if (ImportFillIns.all.value.any { it.songId == null }) watchTidarr()
+        checkFollowed()
         // Favourites to download: looked at every few minutes, not on every return to the app
         // (starring a song downloads it straight away anyway).
         val now = System.currentTimeMillis()
@@ -1533,7 +1538,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * added to their playlist, or kept for it until it's saved. Ones Tidarr couldn't download,
      * or still missing after two days, are let go.
      */
-    private suspend fun fillIn(queue: Map<String, TidarrStatus>?) {
+    private suspend fun fillIn(queue: Map<String, TidarrStatus>?): Unit = PlaylistFollower.placing.withLock {
         val now = System.currentTimeMillis()
         // Playlists belong to the account they were saved in: only its songs go in now.
         val me = accountKey()
@@ -1774,7 +1779,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Saves an import's songs as a new playlist. Songs still downloading through Tidarr join it
      * when they're in your library; ones that came in already join it now.
      */
-    fun saveImport(key: String, name: String, songs: List<Song>) = action("Saving playlist…") {
+    fun saveImport(key: String, name: String, songs: List<Song>, follow: Boolean = false) = action("Saving playlist…") {
         val safe = PlaylistNames.safe(name)
         val id = api().createPlaylist(safe, songs.map { it.id })
         ImportFillIns.attach(key, id)
@@ -1784,6 +1789,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ImportFillIns.remove(ready)
         }
         _playlistsVersion.update { it + 1 }
+        val link = (imports[key] as? ImportSource.Tidal)?.link
+        if (follow && link != null) {
+            FollowedPlaylists.put(FollowedPlaylists.Follow(id, safe, link, accountKey()))
+            checkFollowed(id, force = true)
+        }
         val waiting = ImportFillIns.forImport(key).size
         say(
             "Saved playlist \"$safe\"" +
@@ -1793,6 +1803,63 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     else -> "; $waiting more songs join it as Tidarr downloads them"
                 },
         )
+    }
+
+    // --- playlists that follow one on TIDAL --------------------------------------------------
+
+    val followed: StateFlow<List<FollowedPlaylists.Follow>> = FollowedPlaylists.all
+
+    /** The TIDAL playlist [p] follows, if it does. */
+    fun followOf(p: Playlist): FollowedPlaylists.Follow? = FollowedPlaylists.find(accountKey(), p.id)
+
+    /** Whether the import [key] is of a TIDAL playlist that can be followed. */
+    fun canFollowImport(key: String): Boolean =
+        (imports[key] as? ImportSource.Tidal)?.let { PlaylistFollower.canFollow(it.link) } == true
+
+    /** Playlists of new [genre] music on TIDAL ("country"), TIDAL's own first. */
+    suspend fun newMusicPlaylists(genre: String): List<TidalPlaylistInfo> {
+        val tidal = tidalBrowser() ?: throw IllegalStateException("Add your TIDAL Client ID and secret in Settings → TIDAL first.")
+        return tidal.searchPlaylists("new $genre")
+    }
+
+    /** Makes your playlist [p] follow the TIDAL playlist at [link]. Returns what's wrong with the link, or null. */
+    fun follow(p: Playlist, link: String): String? {
+        if (tidalLogin.value == null) return "Add your TIDAL Client ID and secret in Settings → TIDAL first."
+        if (!PlaylistFollower.canFollow(link)) return "That isn't a TIDAL playlist link. In TIDAL, open the playlist and tap Share → Copy link."
+        FollowedPlaylists.put(FollowedPlaylists.Follow(p.id, p.name, link.trim(), accountKey()))
+        checkFollowed(p.id, force = true, tell = true)
+        return null
+    }
+
+    fun stopFollowing(p: Playlist) {
+        FollowedPlaylists.remove(accountKey(), p.id)
+        say("\"${p.name}\" won't get new songs from TIDAL any more. Its songs stay.")
+    }
+
+    /** Looks on TIDAL for songs new in followed playlists ([only] one). [tell]: say so even when there are none. */
+    fun checkFollowed(only: String? = null, force: Boolean = false, tell: Boolean = false) {
+        if (FollowedPlaylists.of(accountKey()).isEmpty()) return
+        viewModelScope.launch {
+            if (tell) say("Checking TIDAL for new songs…")
+            val r = try {
+                PlaylistFollower.check(app, only, force)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PlaylistFollower.Result(problem = friendly(e))
+            }
+            if (r.added > 0) _playlistsVersion.update { it + 1 }
+            if (r.sent > 0) watchTidarr()
+            fun songs(n: Int) = if (n == 1) "1 new song" else "$n new songs"
+            val news = listOfNotNull(
+                if (r.added > 0) "Added ${songs(r.added)} from TIDAL." else null,
+                if (r.sent > 0) "${songs(r.sent)} from TIDAL downloading with Tidarr." else null,
+            ).joinToString(" ")
+            when {
+                news.isNotEmpty() -> say(news)
+                tell -> say(r.problem ?: "Up to date with TIDAL.")
+            }
+        }
     }
 
     /** Your library's copy of [w], if it has one (see SongMatch). Songs you deleted don't count. */
@@ -1812,7 +1879,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun searchSongs(query: String): List<Song> = api().search(query, songs = 25, albums = 0, artists = 0).songs
 
     /** Bitrate the server converts to on the phone's current network (0 = the original file). */
-    fun streamingKbps(song: Song): Int = app.bitrateFor(song)
+    fun streamingKbps(song: Song): Int = kotlin.math.abs(app.bitrateFor(song))
+
+    /**
+     * Turns Dolby Atmos (and surround) on or off for this device. Songs in the queue switch at
+     * once; downloaded ones are downloaded again in the other form.
+     */
+    fun setDolby(on: Boolean) {
+        if (settings.value.dolbyOriginal == on) return
+        val api = app.api()
+        val again = if (api == null) emptyList() else downloads.value.values.map { it.song }.filter { Dolby.labelFor(it) != null }
+        // Before the setting changes, so the queue doesn't go on using the old copies.
+        if (again.isNotEmpty()) Downloads.remove(app, again.map { it.id })
+        updateSettings { it.copy(dolbyOriginal = on) }
+        if (api == null || again.isEmpty()) return
+        Downloads.add(app, api, again, app::downloadBitrateFor)
+        say("Downloading ${again.size} Dolby song${if (again.size == 1) "" else "s"} again ${if (on) "in Dolby" else "in stereo"}.")
+    }
 
     // --- Dolby Atmos -------------------------------------------------------------------------
 
@@ -2118,6 +2201,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             DeletedPlaylists.remove(p.id)
             throw e
         }
+        FollowedPlaylists.remove(accountKey(), p.id)
         if (p.id in settings.value.autoDownloadPlaylists) {
             updateSettings { it.copy(autoDownloadPlaylists = it.autoDownloadPlaylists - p.id) }
         }

@@ -60,6 +60,19 @@ data class TidalSearch(
 
 data class TidalPlaylist(val name: String, val tracks: List<TidalTrack>)
 
+/** A playlist TIDAL's search found, not read yet. [byTidal]: made and kept fresh by TIDAL's editors. */
+data class TidalPlaylistInfo(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val byTidal: Boolean = false,
+    /** The day it last changed ("2026-12-18"). */
+    val updated: String? = null,
+    val cover: String? = null,
+) {
+    val link: String get() = "https://tidal.com/playlist/$id"
+}
+
 /** Reading TIDAL playlist links: https://tidal.com/browse/playlist/<id>, listen.tidal.com/playlist/<id>… */
 /** What a TIDAL link points at, for importing its songs. */
 sealed interface TidalLink {
@@ -399,6 +412,27 @@ class TidalClient(
         TidalSearch(trackIds.mapNotNull { tracks[it] }, albumIds.mapNotNull { albums[it] }, artistIds.mapNotNull { artists[it] })
     }
 
+    /** Public playlists on TIDAL for [query]: TIDAL's own first, then best first. */
+    suspend fun searchPlaylists(query: String, country: String = countryCode()): List<TidalPlaylistInfo> = withContext(Dispatchers.IO) {
+        fun url(include: String) = api.toHttpUrl().newBuilder()
+            .addPathSegment("searchResults")
+            .addQueryParameter("filter[query]", query.trim())
+            .addQueryParameter("countryCode", country)
+            .addQueryParameter("include", include)
+            .build()
+        var r = fetch(url("playlists,playlists.coverArt"))
+        // Not taking the nested one: without covers.
+        if (r.code == 400) r = fetch(url("playlists"))
+        when {
+            r.code == 404 -> return@withContext emptyList()
+            r.code == 401 || r.code == 403 -> throw IOException("TIDAL turned the search down (HTTP ${r.code}). Check your app in Settings → TIDAL.")
+            r.code !in 200..299 -> throw IOException(
+                "TIDAL's search answered HTTP ${r.code}" + (TidalParse.errorDetail(r.body)?.let { ": $it" } ?: "."),
+            )
+        }
+        TidalParse.playlists(JSONObject(r.body))
+    }
+
     /**
      * An artist's albums, EPs and singles on TIDAL (up to [ARTIST_PAGES] pages of 20), newest first,
      * with covers. [artistName] stands in where TIDAL leaves an album's artists out.
@@ -555,6 +589,27 @@ object TidalParse {
         val data = doc.optJSONArray("data")?.optJSONObject(0) ?: doc.optJSONObject("data")
             ?: return SearchIds(emptyList(), emptyList(), emptyList())
         return SearchIds(relatedIds(data, "tracks"), relatedIds(data, "albums"), relatedIds(data, "artists"))
+    }
+
+    /** The playlists a search found: TIDAL's own first, else in its order. Private ones can't be read, so they're left out. */
+    fun playlists(doc: JSONObject): List<TidalPlaylistInfo> {
+        val included = doc.optJSONArray("included").objects()
+        val covers = artworks(included)
+        val order = dataObjects(doc).firstOrNull()?.let { relatedIds(it, "playlists") }.orEmpty()
+        fun JSONObject.text(name: String) = optString(name).takeIf { it.isNotBlank() && it != "null" }
+        return included.filter { it.optString("type") == "playlists" }.mapNotNull { p ->
+            val a = p.optJSONObject("attributes") ?: return@mapNotNull null
+            if (a.text("accessType") == "UNLISTED" || a.text("accessType") == "PRIVATE") return@mapNotNull null
+            TidalPlaylistInfo(
+                id = p.text("id") ?: return@mapNotNull null,
+                name = a.text("name") ?: return@mapNotNull null,
+                description = a.text("description"),
+                byTidal = a.text("playlistType") == "EDITORIAL",
+                updated = a.text("lastModifiedAt")?.take(10),
+                cover = relatedIds(p, "coverArt").firstNotNullOfOrNull { covers[it] },
+            )
+        }.distinctBy { it.id }
+            .sortedWith(compareBy({ !it.byTidal }, { order.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }))
     }
 
     /** Artists in [doc], with a picture where included. */

@@ -139,6 +139,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         // Songs deleted away from home: keep checking (on Wi-Fi) until they're in the Trash.
         app.navimuse.data.TrashQueue.init(this)
         app.navimuse.data.ImportFillIns.init(this)
+        app.navimuse.data.FollowedPlaylists.init(this)
         app.navimuse.mixes.DailyMixes.init(this, store.server()?.let { "${it.username}@${it.baseUrl}" })
         // Songs marked because they wouldn't play (NaviMuse no longer looks for those): only the
         // ones you deleted stay hidden.
@@ -150,6 +151,8 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         UpdateWorker.schedule(this, _settings.value.autoUpdate)
         // Each morning: the day's Daily Mixes, made and cached before you open the app.
         app.navimuse.mixes.DailyMixWorker.schedule(this)
+        // Playlists that follow one on TIDAL get its new songs, with the app closed too.
+        app.navimuse.follow.FollowWorker.schedule(this)
         Updater.restoreReady(this)
     }
 
@@ -286,12 +289,13 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
     }
 
     /**
-     * Stream bitrate for this song: the original file for Dolby Atmos and surround songs (a
-     * converted copy would be plain stereo), otherwise the setting for the current network.
+     * Stream bitrate for this song: for Dolby Atmos and surround songs the original file, or a
+     * stereo copy (MP3, which is never surround) when Dolby Atmos is off on this device; otherwise
+     * the setting for the current network.
      */
     fun bitrateFor(song: Song): Int {
         Convert.preferred(song)?.let { return it }
-        if (_settings.value.dolbyOriginal && Dolby.labelFor(song) != null) return 0
+        if (Dolby.labelFor(song) != null) return dolbyBitrate()
         val wanted = currentMaxBitRate()
         return cachedInstead(song.id, wanted) ?: wanted
     }
@@ -316,7 +320,9 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
 
     fun downloadBitrateFor(song: Song): Int =
         Convert.preferred(song)
-            ?: if (_settings.value.dolbyOriginal && Dolby.labelFor(song) != null) 0 else _settings.value.downloadQuality.kbps
+            ?: if (Dolby.labelFor(song) != null) dolbyBitrate() else _settings.value.downloadQuality.kbps
+
+    private fun dolbyBitrate(): Int = if (_settings.value.dolbyOriginal) 0 else Convert.MP3
 
     /** Id of the player's audio output, for the phone's sound effects (Dolby Atmos, equalizer). */
     @Volatile var audioSessionId: Int = 0

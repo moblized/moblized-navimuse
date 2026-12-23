@@ -6,6 +6,7 @@ import android.media.MediaCodec
 import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
@@ -161,7 +162,17 @@ object Loudness {
     /** The most a song is turned down (dB). */
     const val MOST_CUT_DB = 18.0
 
-    data class Entry(val lufs: Double, val peak: Float, val albumId: String?)
+    /** What Dolby Atmos music is mastered to, for an Atmos song that isn't measured yet. */
+    const val ATMOS_LUFS = -18.0
+
+    /** The most a quiet Dolby or surround song is turned up by itself (dB). */
+    const val MOST_BOOST_DB = 10.0
+
+    /** The most "Dolby Atmos volume" adds (dB). */
+    const val MAX_EXTRA_DB = 12
+
+    /** [stereo]: measured from the stereo copy of a Dolby or surround song, not from its original. */
+    data class Entry(val lufs: Double, val peak: Float, val albumId: String?, val stereo: Boolean = false)
 
     private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
     @Volatile private var file: File? = null
@@ -178,7 +189,7 @@ object Loudness {
                     val o = JSONObject(f.readText())
                     o.keys().forEach { id ->
                         val e = o.getJSONObject(id)
-                        entries[id] = Entry(e.getDouble("lufs"), e.optDouble("peak", 1.0).toFloat(), e.optString("album").ifEmpty { null })
+                        entries[id] = Entry(e.getDouble("lufs"), e.optDouble("peak", 1.0).toFloat(), e.optString("album").ifEmpty { null }, e.optBoolean("stereo"))
                     }
                 }
             }
@@ -198,7 +209,10 @@ object Loudness {
         runCatching {
             val o = JSONObject()
             entries.forEach { (id, e) ->
-                o.put(id, JSONObject().put("lufs", e.lufs).put("peak", e.peak.toDouble()).apply { e.albumId?.let { put("album", it) } })
+                o.put(id, JSONObject().put("lufs", e.lufs).put("peak", e.peak.toDouble()).apply {
+                    e.albumId?.let { put("album", it) }
+                    if (e.stereo) put("stereo", true)
+                })
             }
             val tmp = File(f.parentFile, f.name + ".tmp")
             tmp.writeText(o.toString())
@@ -238,6 +252,20 @@ object Loudness {
         return level(album ?: get(song.id)?.lufs ?: typicalLufs())
     }
 
+    /** The measurement of a Dolby or surround song in the form it plays in: [stereo], or its original. */
+    fun dolbyEntry(songId: String, stereo: Boolean): Entry? = entries[songId]?.takeIf { it.stereo == stereo }
+
+    /**
+     * How loud to play a Dolby or surround song of [lufs] (null: not measured yet), where 1 is as
+     * it is and more is turned up. Atmos is mastered much quieter than other music, and some
+     * devices play it quieter still, so unlike other songs it's turned up to [TARGET_LUFS] too
+     * ([match]: Same volume for every song is on). [extraDb] is added on top (Dolby Atmos volume).
+     */
+    fun dolbyLevel(lufs: Double?, match: Boolean, extraDb: Int): Float {
+        val auto = if (match) (TARGET_LUFS - (lufs ?: ATMOS_LUFS)).coerceIn(-MOST_CUT_DB, MOST_BOOST_DB) else 0.0
+        return 10.0.pow((auto + extraDb.coerceIn(0, MAX_EXTRA_DB)) / 20).toFloat()
+    }
+
     /** Whether [b] follows [a] on the same album (the next track, or the first of the next disc). */
     fun follows(a: Song?, b: Song?): Boolean {
         if (a == null || b == null || a.albumId == null || a.albumId != b.albumId) return false
@@ -249,18 +277,20 @@ object Loudness {
      * there's none yet. Reads only the phone's copy; never streams.
      */
     @OptIn(UnstableApi::class)
-    fun measure(context: Context, song: Song, wantedKbps: Int): Entry? {
+    fun measure(context: Context, song: Song, wantedKbps: Int, dolby: Boolean = false): Entry? {
         val (cache, key) = when {
             Downloads.isDownloaded(song.id) -> Downloads.cache(context) to Downloads.key(song.id)
             else -> {
                 val kbps = AudioCache.wholeCopyKbps(song.id, wantedKbps) ?: return null
+                // A Dolby song's original and its stereo copy aren't equally loud: only the one that plays.
+                if (dolby && kbps != wantedKbps) return null
                 AudioCache.get(context) to "${song.id}@$kbps"
             }
         }
         val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
         if (length <= 0 || !cache.isCached(key, 0, length)) return null
         val lufsAndPeak = CachedMedia(cache, key, length).use { decode(it) } ?: return null
-        return Entry(lufsAndPeak.first, lufsAndPeak.second, song.albumId)
+        return Entry(lufsAndPeak.first, lufsAndPeak.second, song.albumId, stereo = dolby && wantedKbps != 0)
     }
 
     /** Decodes [media] to PCM and measures it: (LUFS, peak), or null. */
@@ -275,11 +305,17 @@ object Loudness {
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
-            // Dolby (passed through untouched) isn't measured.
-            if (mime.contains("ac3") || mime.contains("ac4")) return null
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val c = MediaCodec.createDecoderByType(mime)
+            // Dolby is measured from this device's own decoder, since they don't all play it as loud.
+            // Like the player: without an Atmos decoder, the plain Dolby Digital Plus one.
+            val c = try {
+                MediaCodec.createDecoderByType(mime)
+            } catch (e: Exception) {
+                if (mime != "audio/eac3-joc") throw e
+                format.setString(MediaFormat.KEY_MIME, "audio/eac3")
+                MediaCodec.createDecoderByType("audio/eac3")
+            }
             codec = c
             c.configure(format, null, null, 0)
             c.start()
@@ -399,5 +435,48 @@ object Loudness {
         override fun close() {
             runCatching { source.close() }
         }
+    }
+}
+
+/**
+ * Turns the player's sound up past full volume, for quiet Dolby Atmos songs: Android's own
+ * loudness effect, which also keeps peaks from clipping. Off (and not even made) until needed.
+ */
+class VolumeBoost {
+    private var effect: LoudnessEnhancer? = null
+    private var session = 0
+    private var level = 1f
+
+    /** The player's audio output changed. */
+    fun attach(sessionId: Int) {
+        if (sessionId == session) return
+        release()
+        session = sessionId
+        set(level)
+    }
+
+    /** [level]: 1 for as it is, 2 for 6 dB up. */
+    fun set(level: Float) {
+        this.level = level
+        val millibels = millibels(level)
+        // Some devices don't have the effect: the song just plays as it is.
+        runCatching {
+            if (millibels <= 0) {
+                effect?.enabled = false
+            } else if (session != 0) {
+                val e = effect ?: LoudnessEnhancer(session).also { effect = it }
+                e.setTargetGain(millibels)
+                e.enabled = true
+            }
+        }
+    }
+
+    fun release() {
+        runCatching { effect?.release() }
+        effect = null
+    }
+
+    companion object {
+        fun millibels(level: Float): Int = if (level <= 1f) 0 else Math.round(2000 * log10(level))
     }
 }

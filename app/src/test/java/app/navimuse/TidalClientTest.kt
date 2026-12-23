@@ -171,6 +171,33 @@ class TidalClientTest {
     }
 
     @Test
+    fun newMusicPlaylistsPutTidalsOwnFirst() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":[{"id":"q","type":"searchResults","relationships":{"playlists":{"data":[
+                      {"id":"mine","type":"playlists"},{"id":"waves","type":"playlists"},{"id":"hidden","type":"playlists"}]}}}],
+                    "included":[
+                      {"id":"mine","type":"playlists","attributes":{"name":"My new country","playlistType":"USER","accessType":"PUBLIC"}},
+                      {"id":"hidden","type":"playlists","attributes":{"name":"Secret","playlistType":"USER","accessType":"UNLISTED"}},
+                      {"id":"waves","type":"playlists","attributes":{"name":"Country Waves: Best New Tracks","description":"New country",
+                        "playlistType":"EDITORIAL","accessType":"PUBLIC","lastModifiedAt":"2026-12-18T10:00:00Z"},
+                       "relationships":{"coverArt":{"data":[{"id":"c","type":"artworks"}]}}},
+                      {"id":"c","type":"artworks","attributes":{"files":[{"href":"https://img/640.jpg","meta":{"width":640}}]}}]}""",
+            ),
+        )
+        val found = client().searchPlaylists("new country", country = "US")
+        assertEquals(listOf("waves", "mine"), found.map { it.id })
+        assertEquals("https://img/640.jpg", found[0].cover)
+        assertEquals("2026-12-18", found[0].updated)
+        assertEquals(true, found[0].byTidal)
+        server.takeRequest()
+        val asked = server.takeRequest().requestUrl!!
+        assertEquals("new country", asked.queryParameter("filter[query]"))
+        assertEquals("playlists,playlists.coverArt", asked.queryParameter("include"))
+    }
+
+    @Test
     fun searchFindsArtistsWithTheirPictures() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"access_token":"t"}"""))
         server.enqueue(

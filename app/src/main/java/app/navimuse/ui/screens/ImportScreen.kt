@@ -56,6 +56,8 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     val downloads by vm.tidarrDownloads.collectAsState()
     var saving by remember { mutableStateOf<ImportProgress?>(null) }
+    val canFollow = remember(key) { vm.canFollowImport(key) }
+    var follow by remember(key) { mutableStateOf(canFollow) }
     val state by produceState<ImportState>(ImportState.Reading(), key, attempt) {
         value = ImportState.Reading()
         try {
@@ -72,7 +74,7 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
             suggestedName = p.name,
             onDismiss = { saving = null },
             onSave = { name ->
-                vm.saveImport(key, name, p.found)
+                vm.saveImport(key, name, p.found, follow)
                 saving = null
             },
         )
@@ -146,6 +148,15 @@ fun ImportScreen(vm: AppViewModel, key: String, onBack: () -> Unit) {
                         }
                     }
                     if (p.finished && (p.found.isNotEmpty() || (p.tidarr?.sent ?: 0) > 0)) {
+                        if (canFollow) {
+                            item {
+                                SwitchRow(
+                                    "Keep updated from TIDAL",
+                                    "Once it's saved, songs TIDAL adds to this playlist are added to yours, by themselves.",
+                                    follow,
+                                ) { follow = it }
+                            }
+                        }
                         item {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

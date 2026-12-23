@@ -37,6 +37,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NaviMuse">
 
+        <!-- Android 16 ignores portrait-only on big screens (or at a small display size) without this. -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+            android:value="true" />
         <!-- Lets Android Auto show the library and play mixes. -->
         <meta-data
             android:name="com.google.android.gms.car.application"

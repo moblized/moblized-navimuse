@@ -251,6 +251,19 @@ fun MixesScreen(vm: AppViewModel) {
                 }
             }
 
+            // New releases
+            item { SectionHeader("New releases") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "A playlist of new country, rock or any other music that keeps getting the new songs from TIDAL.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ActionPill("Find new releases", Icons.Filled.Add) { ui.navigate(Route.NewReleases) }
+                }
+            }
+
             // Song path
             item { SectionHeader("Song path") }
             item {

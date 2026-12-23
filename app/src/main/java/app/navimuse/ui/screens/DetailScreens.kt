@@ -43,6 +43,9 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -393,7 +396,10 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
     LaunchedEffect(latest.value) { latest.value?.let { last = it } }
     val loaded = last?.takeIf { latest.state is Load.Loading }?.let { Loaded(Load.Ok(it), latest.retry) } ?: latest
     var deleting by remember { mutableStateOf(false) }
+    var following by remember { mutableStateOf(false) }
+    val follows by vm.followed.collectAsState()
     loaded.value?.playlist?.let { p ->
+        if (following) FollowDialog(vm, p) { following = false }
         if (deleting) {
             DeletePlaylistDialog(
                 p,
@@ -412,6 +418,7 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
             val songs = detail.songs
             // The covers further down, before you get there.
             LaunchedEffect(songs) { vm.prefetchCovers(songs) }
+            val followed = remember(follows, p.id) { vm.followOf(p) }
             val from = AppViewModel.PlaySource(p.name, Route.PlaylistPage(p.id))
             LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item {
@@ -437,6 +444,24 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
                         )
                     }
                 }
+                followed?.let { f ->
+                    item {
+                        InfoCard(
+                            title = "Updates from TIDAL",
+                            body = "New songs in the TIDAL playlist are added here by themselves. " +
+                                (if (f.checkedAt > 0) "Checked ${android.text.format.DateUtils.getRelativeTimeSpanString(f.checkedAt)}." else "Not checked yet.") +
+                                (f.problem?.let { " The last check had a problem: $it" } ?: ""),
+                            icon = Icons.Filled.Sync,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                            action = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    TextButton(onClick = { vm.checkFollowed(p.id, force = true, tell = true) }, contentPadding = PaddingValues(0.dp)) { Text("Check now") }
+                                    TextButton(onClick = { vm.stopFollowing(p) }, contentPadding = PaddingValues(0.dp)) { Text("Stop") }
+                                }
+                            },
+                        )
+                    }
+                }
                 item {
                     IconsRow {
                         // Kept in sync: songs added to the playlist later download too.
@@ -451,6 +476,9 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
                         }
                         CircleAction(Icons.Filled.ContentCopy, "Copy playlist") {
                             ui.saveAsPlaylist(songs, "${app.navimuse.net.PlaylistNames.pretty(p.name)} copy")
+                        }
+                        if (vm.canAddTo(p) && followed == null) {
+                            CircleAction(Icons.Filled.Sync, "Keep updated from TIDAL") { following = true }
                         }
                         val mine = vm.canDelete(p)
                         if (mine) CircleAction(Icons.Filled.Delete, "Delete playlist") { deleting = true }
@@ -471,6 +499,44 @@ fun PlaylistScreen(vm: AppViewModel, playlistId: String, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** Asks for the TIDAL playlist [playlist] should get its new songs from. */
+@Composable
+private fun FollowDialog(vm: AppViewModel, playlist: Playlist, onDismiss: () -> Unit) {
+    var link by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Keep updated from TIDAL") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Songs in this TIDAL playlist that \"${playlist.name}\" doesn't have are added now, and new ones as TIDAL adds them.")
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = {
+                        link = it
+                        problem = null
+                    },
+                    label = { Text("TIDAL playlist link") },
+                    singleLine = true,
+                    isError = problem != null,
+                    supportingText = problem?.let { { Text(it) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    problem = vm.follow(playlist, link)
+                    if (problem == null) onDismiss()
+                },
+                enabled = link.isNotBlank(),
+            ) { Text("Follow") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /**

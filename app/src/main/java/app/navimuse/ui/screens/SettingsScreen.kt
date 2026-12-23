@@ -83,6 +83,7 @@ import app.navimuse.data.ThemeMode
 import app.navimuse.net.ServerUrl
 import app.navimuse.mixes.SkipMemory
 import app.navimuse.playback.Fade
+import app.navimuse.playback.Loudness
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.Route
 import app.navimuse.ui.friendly
@@ -556,7 +557,8 @@ private fun PlaybackSettings(vm: AppViewModel) {
     SwitchRow(
         "Same volume for every song",
         "Louder songs are turned down to match the rest, measured from each song once it's on the phone. " +
-            "An album played in order keeps its own quiet and loud songs. Quieter songs aren't turned up.",
+            "An album played in order keeps its own quiet and loud songs. Quieter songs aren't turned up, except Dolby Atmos " +
+            "and surround ones, which are often much quieter.",
         settings.sameVolume,
     ) { on -> vm.updateSettings { it.copy(sameVolume = on) } }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -577,11 +579,28 @@ private fun PlaybackSettings(vm: AppViewModel) {
         )
     }
     SwitchRow(
-        "Play Dolby Atmos in its original format",
-        "Atmos and surround songs stream and download untouched, even on mobile data, so your phone's Dolby decoder plays them. " +
-            "If one won't play, it switches to a stereo copy by itself.",
+        "Play Dolby Atmos on this device",
+        "Atmos and surround songs play untouched, even on mobile data, through this device's own Dolby decoder. Off: they play " +
+            "as stereo (MP3, 320 kbps), for devices that play Atmos badly. Downloaded ones are downloaded again. Only changes this device.",
         settings.dolbyOriginal,
-    ) { on -> vm.updateSettings { it.copy(dolbyOriginal = on) } }
+    ) { on -> vm.setDolby(on) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(
+            if (settings.dolbyExtraDb == 0) "Dolby Atmos volume: automatic" else "Dolby Atmos volume: +${settings.dolbyExtraDb} dB",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            "If Atmos songs are still quieter than others on this device, turn them up here while one plays.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = settings.dolbyExtraDb.toFloat(),
+            onValueChange = { v -> vm.updateSettings { it.copy(dolbyExtraDb = v.roundToInt()) } },
+            valueRange = 0f..Loudness.MAX_EXTRA_DB.toFloat(),
+            steps = Loudness.MAX_EXTRA_DB - 1,
+        )
+    }
     rememberSoundEffects()?.let { open ->
         ListItem(
             headlineContent = { Text("Sound effects") },

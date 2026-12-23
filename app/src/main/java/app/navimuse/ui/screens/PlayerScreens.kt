@@ -291,9 +291,10 @@ fun NowPlayingScreen(vm: AppViewModel, onClose: () -> Unit) {
     val art = rememberArtColor(song.coverArt, song.album.ifBlank { song.title })
     val stage = stageColor(art, scheme.isDark)
     val dolbyKnown by vm.dolby.collectAsState()
-    val special = state.formatLabel ?: remember(song.id, dolbyKnown) { Dolby.labelFor(song) }
-    val kbps = remember(song.id) { vm.streamingKbps(song) }
-    val quality = special ?: remember(song.id) { qualityLabel(song, kbps) }
+    val dolbyOn = vm.settings.collectAsState().value.dolbyOriginal
+    val kbps = remember(song.id, dolbyKnown, dolbyOn) { vm.streamingKbps(song) }
+    val special = state.formatLabel ?: remember(song.id, dolbyKnown, kbps) { Dolby.labelFor(song)?.takeIf { kbps == 0 } }
+    val quality = special ?: remember(song.id, kbps) { qualityLabel(song, kbps) }
     val soundEffects = rememberSoundEffects()
     val st = style
     val next = state.queue.getOrNull((current.index) + 1)?.song
