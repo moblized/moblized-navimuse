@@ -3,6 +3,7 @@ package app.navimuse
 import app.navimuse.net.Song
 import app.navimuse.playback.Loudness
 import app.navimuse.playback.LoudnessMeter
+import app.navimuse.playback.VolumeBoost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -67,6 +68,30 @@ class LoudnessTest {
         assertEquals(1f, Loudness.level(-16.0), 0.001f)
         assertEquals("never turned up", 1f, Loudness.level(-30.0), 0.001f)
         assertEquals("never more than 18 dB down", 10.0.pow(-18.0 / 20).toFloat(), Loudness.level(10.0), 0.001f)
+    }
+
+    @Test
+    fun quietAtmosIsTurnedUpToMatch() {
+        fun db(level: Float) = 20 * kotlin.math.log10(level.toDouble())
+        // Not measured yet: Atmos is mastered to -18, so 2 dB up. A device that plays it at -24: 8 dB.
+        assertEquals(2.0, db(Loudness.dolbyLevel(null, match = true, extraDb = 0)), 0.01)
+        assertEquals(8.0, db(Loudness.dolbyLevel(-24.0, match = true, extraDb = 0)), 0.01)
+        assertEquals("a loud one is turned down", -6.0, db(Loudness.dolbyLevel(-10.0, match = true, extraDb = 0)), 0.01)
+        assertEquals("never more than 10 dB by itself", 10.0, db(Loudness.dolbyLevel(-40.0, match = true, extraDb = 0)), 0.01)
+        // Your own setting counts on top, and with Same volume off.
+        assertEquals(12.0, db(Loudness.dolbyLevel(-24.0, match = true, extraDb = 4)), 0.01)
+        assertEquals(4.0, db(Loudness.dolbyLevel(-24.0, match = false, extraDb = 4)), 0.01)
+        assertEquals(1f, Loudness.dolbyLevel(-24.0, match = false, extraDb = 0), 0f)
+        assertEquals(0, VolumeBoost.millibels(1f))
+        assertEquals(0, VolumeBoost.millibels(0.5f))
+        assertEquals(602, VolumeBoost.millibels(2f))
+    }
+
+    @Test
+    fun anAtmosSongAndItsStereoCopyAreMeasuredApart() {
+        Loudness.put("atmos", Loudness.Entry(-22.0, 0.5f, "album-a"))
+        assertEquals(-22.0, Loudness.dolbyEntry("atmos", stereo = false)!!.lufs, 0.0)
+        assertNull(Loudness.dolbyEntry("atmos", stereo = true))
     }
 
     private fun song(id: String, album: String?, track: Int, disc: Int = 1) =

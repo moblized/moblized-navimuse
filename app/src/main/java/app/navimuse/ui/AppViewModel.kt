@@ -1812,7 +1812,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun searchSongs(query: String): List<Song> = api().search(query, songs = 25, albums = 0, artists = 0).songs
 
     /** Bitrate the server converts to on the phone's current network (0 = the original file). */
-    fun streamingKbps(song: Song): Int = app.bitrateFor(song)
+    fun streamingKbps(song: Song): Int = kotlin.math.abs(app.bitrateFor(song))
+
+    /**
+     * Turns Dolby Atmos (and surround) on or off for this device. Songs in the queue switch at
+     * once; downloaded ones are downloaded again in the other form.
+     */
+    fun setDolby(on: Boolean) {
+        if (settings.value.dolbyOriginal == on) return
+        val api = app.api()
+        val again = if (api == null) emptyList() else downloads.value.values.map { it.song }.filter { Dolby.labelFor(it) != null }
+        // Before the setting changes, so the queue doesn't go on using the old copies.
+        if (again.isNotEmpty()) Downloads.remove(app, again.map { it.id })
+        updateSettings { it.copy(dolbyOriginal = on) }
+        if (api == null || again.isEmpty()) return
+        Downloads.add(app, api, again, app::downloadBitrateFor)
+        say("Downloading ${again.size} Dolby song${if (again.size == 1) "" else "s"} again ${if (on) "in Dolby" else "in stereo"}.")
+    }
 
     // --- Dolby Atmos -------------------------------------------------------------------------
 

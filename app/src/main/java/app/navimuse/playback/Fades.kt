@@ -100,10 +100,12 @@ class Fades(
     private val scope: CoroutineScope,
     private val settings: () -> Settings,
     private val newTail: () -> ExoPlayer,
-    /** How loud to play the song now playing (Same volume for every song); 1 when that's off. */
+    /** How loud to play the song now playing: 1 as it is, less for turned down, more for turned up (quiet Atmos). */
     private val levelOf: (MediaItem) -> Float = { 1f },
     /** You skipped to the next song (from the app, the car, the notification or the watch): the song, where, how long. */
     private val onSkip: (MediaItem, Long, Long) -> Unit = { _, _, _ -> },
+    /** Turns the sound up by this much (1: not at all), which the player's own volume can't. */
+    private val boost: (Float) -> Unit = {},
 ) {
     private var tail: ExoPlayer? = null
 
@@ -184,7 +186,11 @@ class Fades(
      * on or off). Never changed partway through a song by a new measurement: that's for next time.
      */
     fun refreshLevel() {
-        mainLevel = main.currentMediaItem?.let { runCatching { levelOf(it) }.getOrDefault(1f) } ?: 1f
+        val level = main.currentMediaItem?.let { runCatching { levelOf(it) }.getOrDefault(1f) } ?: 1f
+        mainLevel = level.coerceAtMost(1f)
+        // Only Dolby and surround songs are ever turned up, and those never crossfade, so this
+        // never touches a song the tail is finishing.
+        boost(level.coerceAtLeast(1f))
         apply()
     }
 

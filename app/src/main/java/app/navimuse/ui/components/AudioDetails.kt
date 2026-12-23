@@ -143,7 +143,9 @@ object AudioDetails {
 @Composable
 fun FormatLine(song: Song, decoded: DecodedFormat?, streamKbps: Int, style: DetailsStyle, modifier: Modifier = Modifier) {
     if (style == DetailsStyle.OFF) return
-    val dolby = Dolby.fromMime(decoded?.mime, decoded?.channels ?: 0) ?: Dolby.labelFor(song)
+    val dolby = Dolby.fromMime(decoded?.mime, decoded?.channels ?: 0)
+        // Playing its stereo copy: not Dolby now.
+        ?: Dolby.labelFor(song)?.takeIf { streamKbps == 0 }
     val line = (if (style == DetailsStyle.TIDAL) AudioDetails.tidalLine(song, decoded, streamKbps, dolby) else AudioDetails.line(song, decoded, streamKbps))
         ?: return
     var open by remember { mutableStateOf(false) }

@@ -100,7 +100,6 @@ object DeviceSetup {
         .put("autoDownloadFavourites", s.autoDownloadFavourites)
         .put("autoDownloadPlaylists", JSONArray(s.autoDownloadPlaylists.toList()))
         .put("autoUpdate", s.autoUpdate)
-        .put("dolbyOriginal", s.dolbyOriginal)
         .put("detailsStyle", s.detailsStyle.name)
         .put("look", s.look.toJson())
         .put("autoCache", s.autoCache)
@@ -138,7 +137,6 @@ object DeviceSetup {
                 ?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet() }
                 ?: base.autoDownloadPlaylists,
             autoUpdate = bool("autoUpdate", base.autoUpdate),
-            dolbyOriginal = bool("dolbyOriginal", base.dolbyOriginal),
             detailsStyle = enumOr(o.optString("detailsStyle"), base.detailsStyle),
             look = o.optString("look").takeIf { it.isNotBlank() && it != "null" }?.let { Look.fromJson(it) } ?: base.look,
             autoCache = bool("autoCache", base.autoCache),

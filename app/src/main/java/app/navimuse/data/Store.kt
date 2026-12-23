@@ -61,8 +61,10 @@ data class Settings(
     val autoDownloadPlaylists: Set<String> = emptySet(),
     /** Check GitHub for new versions twice a day and download them. */
     val autoUpdate: Boolean = true,
-    /** Stream and download Dolby Atmos and surround songs untouched, so the phone decodes them. */
+    /** Play Dolby Atmos and surround songs untouched on this device (off: a stereo copy instead). */
     val dolbyOriginal: Boolean = true,
+    /** Turns Dolby Atmos and surround songs up on this device (dB), on top of Same volume. */
+    val dolbyExtraDb: Int = 0,
     /** Imported Symfonium / Material colour theme in use, or null for NaviMuse's own colours. */
     val themeId: String? = null,
     /** Symfonium icon pack in use ("<package>/<pack id>"), or null for NaviMuse's own icons. */
@@ -279,6 +281,7 @@ class Store(context: Context) {
         autoDownloadPlaylists = prefs.getStringSet("autoDownloadPlaylists", null)?.toSet().orEmpty(),
         autoUpdate = prefs.getBoolean("autoUpdate", true),
         dolbyOriginal = prefs.getBoolean("dolbyOriginal", true),
+        dolbyExtraDb = prefs.getInt("dolbyExtraDb", 0).coerceIn(0, app.navimuse.playback.Loudness.MAX_EXTRA_DB),
         themeId = prefs.getString("customTheme", null),
         iconPack = prefs.getString("iconPack", null),
         detailsStyle = enumOr(prefs.getString("detailsStyle", null), DetailsStyle.TIDAL),
@@ -315,6 +318,7 @@ class Store(context: Context) {
             .putStringSet("autoDownloadPlaylists", HashSet(s.autoDownloadPlaylists))
             .putBoolean("autoUpdate", s.autoUpdate)
             .putBoolean("dolbyOriginal", s.dolbyOriginal)
+            .putInt("dolbyExtraDb", s.dolbyExtraDb)
             .putString("customTheme", s.themeId)
             .putString("iconPack", s.iconPack)
             .putString("detailsStyle", s.detailsStyle.name)

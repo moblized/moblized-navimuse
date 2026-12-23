@@ -286,12 +286,13 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
     }
 
     /**
-     * Stream bitrate for this song: the original file for Dolby Atmos and surround songs (a
-     * converted copy would be plain stereo), otherwise the setting for the current network.
+     * Stream bitrate for this song: for Dolby Atmos and surround songs the original file, or a
+     * stereo copy (MP3, which is never surround) when Dolby Atmos is off on this device; otherwise
+     * the setting for the current network.
      */
     fun bitrateFor(song: Song): Int {
         Convert.preferred(song)?.let { return it }
-        if (_settings.value.dolbyOriginal && Dolby.labelFor(song) != null) return 0
+        if (Dolby.labelFor(song) != null) return dolbyBitrate()
         val wanted = currentMaxBitRate()
         return cachedInstead(song.id, wanted) ?: wanted
     }
@@ -316,7 +317,9 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
 
     fun downloadBitrateFor(song: Song): Int =
         Convert.preferred(song)
-            ?: if (_settings.value.dolbyOriginal && Dolby.labelFor(song) != null) 0 else _settings.value.downloadQuality.kbps
+            ?: if (Dolby.labelFor(song) != null) dolbyBitrate() else _settings.value.downloadQuality.kbps
+
+    private fun dolbyBitrate(): Int = if (_settings.value.dolbyOriginal) 0 else Convert.MP3
 
     /** Id of the player's audio output, for the phone's sound effects (Dolby Atmos, equalizer). */
     @Volatile var audioSessionId: Int = 0
