@@ -45,6 +45,7 @@ import app.navimuse.net.NavidromeNative
 import app.navimuse.net.NewAccount
 import app.navimuse.net.ShareLogin
 import app.navimuse.net.TidalClient
+import app.navimuse.net.TidalPlaylistInfo
 import app.navimuse.net.TrashItem
 import app.navimuse.net.NoSuchShare
 import app.navimuse.net.ShareGuess
@@ -1814,6 +1815,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Whether the import [key] is of a TIDAL playlist that can be followed. */
     fun canFollowImport(key: String): Boolean =
         (imports[key] as? ImportSource.Tidal)?.let { PlaylistFollower.canFollow(it.link) } == true
+
+    /** Playlists of new [genre] music on TIDAL ("country"), TIDAL's own first. */
+    suspend fun newMusicPlaylists(genre: String): List<TidalPlaylistInfo> {
+        val tidal = tidalBrowser() ?: throw IllegalStateException("Add your TIDAL Client ID and secret in Settings → TIDAL first.")
+        return tidal.searchPlaylists("new $genre")
+    }
 
     /** Makes your playlist [p] follow the TIDAL playlist at [link]. Returns what's wrong with the link, or null. */
     fun follow(p: Playlist, link: String): String? {
