@@ -348,8 +348,11 @@ object DailyMixes {
         val knownIds = known.map { it.id }.toSet()
 
         val (wantKnown, wantNew) = MixBlend.counts(options.size, options.familiar)
+        // The kinds of music its artists make: a new song of another kind doesn't get in.
+        val genres = albumSongs.map { it.genre }.distinct() + plan.label
+        fun fits(s: Song) = s.id in knownIds || artistOfSong(s) in artistKeys || !TasteGroups.clashes(s.genre, genres)
         // Part of yesterday's mix stays.
-        val kept = if (old == null) emptyList() else MixBlend.keep(thin(allowed(old.songs)), MixBlend.keepCount(options.size, options.change))
+        val kept = if (old == null) emptyList() else MixBlend.keep(thin(allowed(old.songs)).filter(::fits), MixBlend.keepCount(options.size, options.change))
         val keptIds = kept.map { it.id }.toSet()
         val keptKnown = kept.filter { it.id in knownIds }
         val keptNew = kept.filter { it.id !in knownIds }
@@ -367,7 +370,7 @@ object DailyMixes {
         } else {
             val each = (needNew * 3 / 2) / seeds.size + 5
             val skip = knownIds + keptIds
-            val radios = seeds.map { seed -> runCatching { SongRadio.picks(api, seed, each, skip).songs }.getOrDefault(emptyList()) }
+            val radios = seeds.map { seed -> runCatching { SongRadio.picks(api, seed, each, skip, anything = false).songs.filter(::fits) }.getOrDefault(emptyList()) }
             thin(allowed(TasteGroups.takeTurns(radios).distinctBy { it.id })).take(needNew)
         }
         // Too few new ones: more you know instead.
@@ -398,7 +401,7 @@ object DailyMixes {
         val first = (if (skipFactor != null) SkipMemory.pickFirst(albumSongs, skipsOf, skipFactor) else albumSongs.randomOrNull())
             ?: throw IllegalStateException("This album has no songs to start a mix from.")
         // A few more than needed, so thinning out skipped and hidden songs still leaves a full mix.
-        val similar = SongRadio.picks(api, first, size + size / 2).songs.filter { it.id !in hidden }
+        val similar = SongRadio.picks(api, first, size + size / 2, anything = false).songs.filter { it.id !in hidden }
         val kept = (if (skipFactor != null) SkipMemory.thin(similar, skipsOf, skipFactor) else similar).take(size)
         return Saved(album, (listOf(first) + kept).distinctBy { it.id })
     }

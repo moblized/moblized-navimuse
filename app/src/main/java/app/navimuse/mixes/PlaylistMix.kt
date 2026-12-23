@@ -79,7 +79,7 @@ object PlaylistMix {
         }
         // None are: its artists' radios and genres.
         val similar = first.shuffled(random).take(FALLBACK_STARTS).map { s ->
-            ranked(runCatching { SongRadio.picks(api, s, each, inIt).songs }.getOrDefault(emptyList()))
+            ranked(runCatching { SongRadio.picks(api, s, each, inIt, anything = false).songs }.getOrDefault(emptyList()))
         }
         Made(
             MixPicker.pick(similar, size, now, weight, JITTER, random),
@@ -110,6 +110,7 @@ object PlaylistMix {
                     // With match scores (Navidrome 0.62 and the AudioMuse-AI plugin v8 or newer), or in order.
                     runCatching { api.sonicSimilar(s.id, each) }.getOrDefault(emptyList())
                         .ifEmpty { ranked(runCatching { api.similarSongs(s.id, each) }.getOrDefault(emptyList())) }
+                        .filterNot { TasteGroups.clashes(it.song.genre, listOf(s.genre)) }
                 }
             }
         }.awaitAll()

@@ -47,7 +47,7 @@ class DailyMixBuildTest {
                         """{"id":"al-1","name":"One","artist":"HARDY","song":[${plays.entries.joinToString(",") { (id, n) -> songJson(id, "HARDY", "ar-h", n) }}]}""",
                     )
                     // Songs that sound like it: n1–n20, by other artists.
-                    "getSimilarSongs" -> ok("similarSongs", """{"song":[${(1..20).joinToString(",") { songJson("n$it") }}]}""")
+                    "getSimilarSongs" -> ok("similarSongs", """{"song":[${(1..20).joinToString(",") { songJson("n$it") }},${songJson("metal").replace("{", "{\"genre\":\"Metal\",")}]}""")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -123,5 +123,14 @@ class DailyMixBuildTest {
         // Everything changing: none of the others stay.
         val all = DailyMixes.build(api(), plan, Options(size = 10, familiar = 50, change = 100), emptyList(), old = yesterday, forAccount = me)
         assertEquals(0, all.songs.count { it.id.startsWith("y") })
+    }
+
+    @Test
+    fun aSongOfAnotherKindOfMusicStaysOut() = runBlocking {
+        // The server says a metal song sounds like this country mix.
+        repeat(5) {
+            val mix = DailyMixes.build(api(), plan, Options(size = 40, familiar = 0), emptyList(), forAccount = me)
+            assertTrue(mix.songs.none { it.id == "metal" })
+        }
     }
 }

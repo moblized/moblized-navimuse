@@ -105,7 +105,8 @@ object TasteGroups {
             var best = -1
             var bestScore = 0
             groups.forEachIndexed { i, g ->
-                if (g.size >= max) return@forEachIndexed
+                // One song that sounds alike doesn't put a country artist in a metal mix.
+                if (g.size >= max || clashes(t.genre, listOf(g.first().genre))) return@forEachIndexed
                 val alike = g.count { soundsAlike(t, it, sounds) }
                 val sameKind = kind != null && g.firstNotNullOfOrNull { family(it.genre) } == kind
                 val score = alike * 2 + if (sameKind) 1 else 0
@@ -154,9 +155,43 @@ object TasteGroups {
             ?: g.filter { it.isLetterOrDigit() }.ifEmpty { null }
     }
 
+    /** Kinds of music that go together in a mix, besides each with itself. */
+    private val NEAR = listOf(
+        setOf("metal", "rock", "punk"),
+        setOf("metal", "electronic"),
+        setOf("rock", "blues"),
+        setOf("rock", "pop"),
+        setOf("rock", "folk"),
+        setOf("country", "folk", "blues"),
+        setOf("country", "pop"),
+        setOf("christian", "rock", "metal"),
+        setOf("christian", "pop"),
+        setOf("christian", "country"),
+        setOf("pop", "electronic", "r&b"),
+        setOf("pop", "folk"),
+        setOf("hip hop", "r&b", "pop"),
+        setOf("latin", "pop"),
+        setOf("latin", "reggae", "hip hop"),
+        setOf("jazz", "blues", "r&b"),
+        setOf("jazz", "classical"),
+    )
+
+    private val KNOWN by lazy { FAMILIES.map { it.first }.toSet() }
+
+    /**
+     * Whether a song tagged [genre] has no place among music tagged [among]: its kind is known, so
+     * is theirs, and it goes with none of them (country among metal). Sounding alike isn't enough
+     * then. Without tags to go by, nothing clashes.
+     */
+    fun clashes(genre: String?, among: Collection<String?>): Boolean {
+        val kind = family(genre)?.takeIf { it in KNOWN } ?: return false
+        val kinds = among.mapNotNull(::family).filter { it in KNOWN }.toSet()
+        return kinds.isNotEmpty() && kinds.none { k -> k == kind || NEAR.any { k in it && kind in it } }
+    }
+
     /** First match wins, so "Pop Punk" is punk and "Country Rock" is country. */
     private val FAMILIES = listOf(
-        "metal" to listOf("metal", "deathcore", "djent", "grindcore"),
+        "metal" to listOf("metal", "deathcore", "djent", "grindcore", "industrial", "neue deutsche", "ndh"),
         "punk" to listOf("punk", "emo", "hardcore", "screamo"),
         "country" to listOf("country", "americana", "bluegrass", "honky", "outlaw"),
         "christian" to listOf("christian", "gospel", "worship", "ccm"),
@@ -169,7 +204,7 @@ object TasteGroups {
         "blues" to listOf("blues"),
         "classical" to listOf("classical", "orchestra", "baroque", "opera", "symphon", "soundtrack", "score"),
         "folk" to listOf("folk", "singer-songwriter", "singer/songwriter", "acoustic"),
-        "rock" to listOf("rock", "grunge", "alternative", "indie", "shoegaze"),
+        "rock" to listOf("rock", "grunge", "alternative", "indie", "shoegaze", "goth"),
         "pop" to listOf("pop"),
     )
 
