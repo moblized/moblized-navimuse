@@ -50,7 +50,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import app.navimuse.downloads.Downloads
@@ -74,7 +77,7 @@ class PlaybackService : MediaLibraryService() {
     private val boost = VolumeBoost()
 
     // If the phone's Dolby (or other) decoder can't start, try its next decoder instead of stopping.
-    private fun renderers() = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+    private fun renderers() = HiFiRenderers(this) { HiFi.active(app.settings.value) }.setEnableDecoderFallback(true)
 
     private fun mediaSources() = DefaultMediaSourceFactory(this)
         .setDataSourceFactory(Streaming.playerSource(app))
@@ -110,10 +113,11 @@ class PlaybackService : MediaLibraryService() {
         // Crossfades, and fades on pause, play and skip; the session (app, car, notification)
         // gets the player with those fades.
         Loudness.init(this)
-        fades = Fades(player, scope, { app.settings.value }, ::tailPlayer, ::levelOf, ::userSkipped, boost::set).also { it.start() }
+        fades = Fades(player, scope, { HiFi.heard(app.settings.value) }, ::tailPlayer, ::levelOf, ::userSkipped, boost::set).also { it.start() }
         boost.attach(player.audioSessionId)
         watchLoudness()
         watchDolby()
+        watchHiFi()
 
         val open = PendingIntent.getActivity(
             this,
@@ -379,7 +383,7 @@ class PlaybackService : MediaLibraryService() {
      * songs, which are often much quieter, are turned up too (more than 1). Turned off: as they are.
      */
     private fun levelOf(item: MediaItem): Float {
-        val settings = app.settings.value
+        val settings = HiFi.heard(app.settings.value)
         val song = item.toSong() ?: return 1f
         if (Dolby.labelFor(song) != null) {
             val lufs = Loudness.dolbyEntry(song.id, stereo = app.bitrateFor(song) != 0)?.lufs
@@ -407,6 +411,48 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             app.settings.map { it.dolbyExtraDb }.distinctUntilChanged().drop(1).collect { fades?.refreshLevel() }
         }
+    }
+
+    /** Follows Hi-Fi mode, and a USB DAC being plugged in or out. */
+    private fun watchHiFi() {
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+                rate = audioTrackConfig.sampleRate
+                if (HiFi.active(app.settings.value)) HiFi.playing(this@PlaybackService, rate)
+            }
+        })
+        scope.launch {
+            combine(app.settings, HiFi.dac) { s, dac -> if (s.hiFi) dac else null }.distinctUntilChanged().collect { dac ->
+                if (dac != null) {
+                    if (rate > 0) HiFi.playing(this@PlaybackService, rate)
+                    playOriginalsNext()
+                } else if (!app.settings.value.hiFi) {
+                    HiFi.stop(this@PlaybackService)
+                }
+                fades?.refreshLevel()
+            }
+        }
+    }
+
+    /** The sample rate of the audio output now. */
+    private var rate = 0
+
+    /** Hi-Fi mode came on: songs after this one that were going to be converted play as originals. */
+    private fun playOriginalsNext() {
+        val api = app.api() ?: return
+        val from = player.currentMediaItemIndex + 1
+        if (from >= player.mediaItemCount) return
+        var changed = false
+        val next = (from until player.mediaItemCount).map { i ->
+            val item = player.getMediaItemAt(i)
+            val song = item.toSong() ?: return@map item
+            val kbps = app.bitrateFor(song)
+            val key = streamKey(song.id, kbps)
+            if (item.localConfiguration?.customCacheKey == key) return@map item
+            changed = true
+            item.buildUpon().setUri(api.streamUrl(song.id, kbps)).setCustomCacheKey(key).build()
+        }
+        if (changed) player.replaceMediaItems(from, player.mediaItemCount, next)
     }
 
     /** Gives the queue's Dolby and surround songs the form they should play in now; the one playing carries on from its spot. */
