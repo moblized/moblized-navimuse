@@ -42,10 +42,12 @@ object HiFi {
     private var device: AudioDeviceInfo? = null
     private var set: Mode? = null
 
-    private val music: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-        .build()
+    private val music: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+    }
 
     /** A way the DAC can run. */
     data class Mode(val rate: Int, val bits: Int, val float: Boolean = false)
