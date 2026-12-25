@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,8 @@ import app.navimuse.net.Song
 import app.navimuse.ui.theme.accent
 import app.navimuse.playback.DecodedFormat
 import app.navimuse.playback.Dolby
+import app.navimuse.playback.Earbuds
+import app.navimuse.playback.Tuning
 import app.navimuse.ui.icons.Icon
 import java.util.Locale
 
@@ -167,12 +170,20 @@ fun FormatLine(song: Song, decoded: DecodedFormat?, streamKbps: Int, style: Deta
         )
     }
     if (open) {
+        val earbuds by Earbuds.name.collectAsState()
+        val codec by Earbuds.codec.collectAsState()
+        val tuning by Tuning.applied.collectAsState()
+        val output = listOfNotNull(
+            earbuds?.let { "Playing on" to it },
+            earbuds?.let { codec }?.let { "Bluetooth" to it },
+            tuning?.let { "Tuning" to "On" },
+        )
         AlertDialog(
             onDismissRequest = { open = false },
             title = { Text("Audio details") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AudioDetails.details(song, decoded, streamKbps, dolby).forEach { (k, v) ->
+                    (AudioDetails.details(song, decoded, streamKbps, dolby) + output).forEach { (k, v) ->
                         Row(Modifier.fillMaxWidth()) {
                             Text(k, style = MaterialTheme.typography.bodyMedium, color = muted, modifier = Modifier.width(110.dp))
                             Text(v, style = MaterialTheme.typography.bodyMedium)

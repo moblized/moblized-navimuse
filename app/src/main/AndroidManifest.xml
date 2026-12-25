@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Hi-Fi mode: runs a USB DAC at each song's own sample rate. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Earbud tuning: which Bluetooth codec the earbuds use. Only asked for on that page. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Background playback -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

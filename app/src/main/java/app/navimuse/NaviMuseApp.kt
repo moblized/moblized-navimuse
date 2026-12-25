@@ -15,13 +15,20 @@ import app.navimuse.downloads.Downloads
 import app.navimuse.net.Song
 import app.navimuse.playback.Convert
 import app.navimuse.playback.Dolby
+import app.navimuse.playback.Earbuds
+import app.navimuse.playback.HiFi
+import app.navimuse.playback.Tuning
 import app.navimuse.playback.PlayerConnection
 import app.navimuse.ui.symfonium.SymfoniumStyles
 import app.navimuse.ui.theme.CustomThemes
 import app.navimuse.update.UpdateWorker
 import app.navimuse.update.Updater
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,6 +136,12 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         _audioMuse.value = store.audioMuse()
         Dolby.init(this)
         app.navimuse.playback.HiFi.init(this)
+        Earbuds.init(this)
+        // Earbud tuning comes and goes with the earbuds, Hi-Fi mode and its settings.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            combine(_settings, Earbuds.name, HiFi.dac) { s, name, _ -> Tuning.wanted(s, name, HiFi.active(s)) }
+                .collect { Tuning.applied.value = it }
+        }
         app.navimuse.mixes.SkipMemory.init(this)
         app.navimuse.mixes.HiddenInMixes.init(this)
         Convert.init(this)

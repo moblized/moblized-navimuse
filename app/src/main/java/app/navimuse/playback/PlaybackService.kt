@@ -118,6 +118,7 @@ class PlaybackService : MediaLibraryService() {
         watchLoudness()
         watchDolby()
         watchHiFi()
+        watchTuning()
 
         val open = PendingIntent.getActivity(
             this,
@@ -234,6 +235,8 @@ class PlaybackService : MediaLibraryService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = memory.save(player)
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing = isPlaying
+                // The music may have been moved to another device without one connecting.
+                if (isPlaying) Earbuds.look()
                 if (!isPlaying) memory.save(player)
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -434,6 +437,18 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * While earbud tuning is on the sound, equalizer apps (Wavelet…) aren't told about the music,
+     * so the same correction isn't made twice. They're told again when it ends.
+     */
+    private fun watchTuning() {
+        scope.launch {
+            Tuning.applied.map { it != null }.distinctUntilChanged().drop(1).collect { on ->
+                tellEffects(if (on) AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION else AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            }
+        }
+    }
+
     /** The sample rate of the audio output now. */
     private var rate = 0
 
@@ -610,23 +625,23 @@ class PlaybackService : MediaLibraryService() {
     private fun openEffects(sessionId: Int) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
         app.audioSessionId = sessionId
+        if (Tuning.applied.value == null) tellEffects(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+    }
+
+    private fun closeEffects() {
+        tellEffects(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+        app.audioSessionId = 0
+    }
+
+    private fun tellEffects(action: String) {
+        val sessionId = app.audioSessionId
+        if (sessionId == 0) return
         sendBroadcast(
-            Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            Intent(action)
                 .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
                 .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
                 .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
         )
-    }
-
-    private fun closeEffects() {
-        val sessionId = app.audioSessionId
-        if (sessionId == 0) return
-        sendBroadcast(
-            Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
-                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
-                .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName),
-        )
-        app.audioSessionId = 0
     }
 
     override fun onDestroy() {

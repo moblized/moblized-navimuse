@@ -574,6 +574,26 @@ def settings_and_dark():
 
 
 
+def earbud_tuning():
+    """The page opens, and turning it on without the earbuds leaves the sound alone."""
+    adb("shell", "am", "start", "-n", "app.navimuse/.MainActivity")
+    time.sleep(2)
+    tap(text="Home")
+    tap(desc="Settings")
+    settings_tab("Playback")
+    tap_node(scroll_to("Earbud tuning", swipes=14))
+    tap(text="Tune my earbuds")
+    wait_for(text="Waiting for WF-1000XM5", contains=True)
+    tap(text="Rtings")
+    time.sleep(1)
+    shot("17c-earbud-tuning")
+    scroll_to("Bluetooth codec")
+    scroll_to("Bluetooth settings")
+    shot("17d-earbud-codec")
+    back()
+    back()
+
+
 def downloads():
     # The emulator's network may count as mobile data, so let downloads use any connection.
     adb("shell", "am", "start", "-n", "app.navimuse/.MainActivity")
@@ -1350,6 +1370,7 @@ for name, fn in [
     ("a song the phone can't play switches by itself", unplayable_switches),
     ("autoplay radio after the last song", autoplay_radio),
     ("safety, settings, dark mode + dark icon", settings_and_dark),
+    ("earbud tuning page", earbud_tuning),
     ("download an album for offline play", downloads),
     ("auto cache: played songs kept, then cleared", auto_cache),
     ("customize look and layout", customize),

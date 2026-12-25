@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.LinearProgressIndicator
@@ -554,6 +555,12 @@ private fun PlaybackSettings(vm: AppViewModel) {
             settings.crossfadeAlbums,
         ) { on -> vm.updateSettings { it.copy(crossfadeAlbums = on) } }
     }
+    LinkRow(
+        "Earbud tuning",
+        if (settings.tuning) "On while your earbuds play" else "A correction for the Sony WF-1000XM5, an equalizer, and the Bluetooth codec in use",
+        Icons.Filled.Headphones,
+        Route.TuningPage,
+    )
     val dac by app.navimuse.playback.HiFi.dac.collectAsState()
     val dacOutput by app.navimuse.playback.HiFi.output.collectAsState()
     SwitchRow(
