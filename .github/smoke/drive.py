@@ -606,7 +606,7 @@ def earbud_tuning():
     tap(text="Collection")
     tap(text="Albums")
     tap(text="Square Album")
-    tap(desc="Play")
+    tap(text="Play")
     wait_for(desc="Pause", timeout=30)
 
     def position():
