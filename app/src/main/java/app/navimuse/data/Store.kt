@@ -40,6 +40,8 @@ data class Settings(
     val pauseFadeMs: Int = 300,
     /** Every song at the same volume: louder ones turned down to match (measured from each song). */
     val sameVolume: Boolean = true,
+    /** With a USB DAC plugged in: untouched originals at full precision (see HiFi). */
+    val hiFi: Boolean = false,
     /** Daily Mixes play songs you skip in them less (see SkipMemory). */
     val skipLearning: Boolean = true,
     /** How much each skip counts: 1 gentle, 2 normal, 3 strong. */
@@ -269,6 +271,7 @@ class Store(context: Context) {
         crossfadeAlbums = prefs.getBoolean("crossfadeAlbums", false),
         pauseFadeMs = prefs.getInt("pauseFadeMs", 300).coerceIn(0, Fade.MAX_PAUSE_FADE_MS),
         sameVolume = prefs.getBoolean("sameVolume", true),
+        hiFi = prefs.getBoolean("hiFi", false),
         skipLearning = prefs.getBoolean("skipLearning", true),
         skipStrength = prefs.getInt("skipStrength", 2).coerceIn(1, 3),
         mixGroups = prefs.getBoolean("mixGroups", true),
@@ -306,6 +309,7 @@ class Store(context: Context) {
             .putBoolean("crossfadeAlbums", s.crossfadeAlbums)
             .putInt("pauseFadeMs", s.pauseFadeMs)
             .putBoolean("sameVolume", s.sameVolume)
+            .putBoolean("hiFi", s.hiFi)
             .putBoolean("skipLearning", s.skipLearning)
             .putInt("skipStrength", s.skipStrength)
             .putBoolean("mixGroups", s.mixGroups)

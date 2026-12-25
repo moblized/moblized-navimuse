@@ -128,6 +128,7 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
         _login.value = store.server()
         _audioMuse.value = store.audioMuse()
         Dolby.init(this)
+        app.navimuse.playback.HiFi.init(this)
         app.navimuse.mixes.SkipMemory.init(this)
         app.navimuse.mixes.HiddenInMixes.init(this)
         Convert.init(this)
@@ -296,6 +297,8 @@ class NaviMuseApp : Application(), SingletonImageLoader.Factory {
     fun bitrateFor(song: Song): Int {
         Convert.preferred(song)?.let { return it }
         if (Dolby.labelFor(song) != null) return dolbyBitrate()
+        // Hi-Fi mode: the original, even on mobile data.
+        if (app.navimuse.playback.HiFi.active(_settings.value)) return 0
         val wanted = currentMaxBitRate()
         return cachedInstead(song.id, wanted) ?: wanted
     }
