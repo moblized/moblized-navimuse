@@ -250,6 +250,9 @@ def login():
     tap(text="Password")
     type_text("secret123")
     adb("shell", "input", "keyevent", "66")  # Enter = Go on the password field
+    # A new sign-in is asked what it listens to first.
+    wait_for(text="What do you listen to?", timeout=45)
+    tap(text="Skip")
     wait_for(text="Recently added", timeout=45)
     time.sleep(5)
     shot("02-home")
