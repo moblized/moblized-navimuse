@@ -143,6 +143,8 @@ sealed interface Route {
     data object Favourites : Route
     data object Downloads : Route
     data object SettingsPage : Route
+    /** A correction and equalizer for the earbuds (see Tuning). */
+    data object TuningPage : Route
     /** Which artists and genres you listen to. */
     data object TastesPage : Route
     /** Install NaviMuse on another device and copy this setup to it. */
@@ -327,6 +329,7 @@ fun AppRoot(vm: AppViewModel) {
                                 Route.Favourites -> FavouritesScreen(vm, onBack)
                                 Route.Downloads -> DownloadsScreen(vm, onBack)
                                 Route.SettingsPage -> SettingsScreen(vm, onBack)
+                                Route.TuningPage -> app.navimuse.ui.screens.TuningScreen(vm, onBack)
                                 Route.TastesPage -> app.navimuse.ui.screens.TastePicker(vm, firstTime = false, onClose = onBack)
                                 Route.DeviceSetupPage -> app.navimuse.ui.screens.DeviceSetupScreen(vm, onBack)
                                 Route.Safety -> SafetyScreen(vm, onBack)

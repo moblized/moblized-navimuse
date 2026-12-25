@@ -5,6 +5,11 @@ name: Smoke test
 # checks that nothing was ever deleted on the server. Screenshots go to a draft release.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Only the steps whose name matches this (empty: all)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -51,6 +56,8 @@ jobs:
           echo $! > /tmp/host-monitor.pid
 
       - name: Click through the app on an emulator
+        env:
+          SMOKE_ONLY: ${{ inputs.only }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

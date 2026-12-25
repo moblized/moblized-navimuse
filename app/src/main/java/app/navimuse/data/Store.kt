@@ -1,5 +1,6 @@
 package app.navimuse.data
 
+import app.navimuse.playback.EarbudProfile
 import app.navimuse.playback.Fade
 import android.content.Context
 import android.content.SharedPreferences
@@ -42,6 +43,13 @@ data class Settings(
     val sameVolume: Boolean = true,
     /** With a USB DAC plugged in: untouched originals at full precision (see HiFi). */
     val hiFi: Boolean = false,
+    /** Earbud tuning: a correction and your own equalizer while the earbuds play (see Tuning). */
+    val tuning: Boolean = false,
+    val tuningProfile: EarbudProfile = EarbudProfile.ORATORY,
+    /** The earbuds to tune, by Bluetooth name; blank: any WF-1000XM5. */
+    val tuningDevice: String = "",
+    /** Your own equalizer (dB), one for each of Tuning.HZ; empty: flat. */
+    val tuningGains: List<Float> = emptyList(),
     /** Daily Mixes play songs you skip in them less (see SkipMemory). */
     val skipLearning: Boolean = true,
     /** How much each skip counts: 1 gentle, 2 normal, 3 strong. */
@@ -272,6 +280,10 @@ class Store(context: Context) {
         pauseFadeMs = prefs.getInt("pauseFadeMs", 300).coerceIn(0, Fade.MAX_PAUSE_FADE_MS),
         sameVolume = prefs.getBoolean("sameVolume", true),
         hiFi = prefs.getBoolean("hiFi", false),
+        tuning = prefs.getBoolean("tuning", false),
+        tuningProfile = enumOr(prefs.getString("tuningProfile", null), EarbudProfile.ORATORY),
+        tuningDevice = prefs.getString("tuningDevice", "").orEmpty(),
+        tuningGains = prefs.getString("tuningGains", null)?.split(',')?.mapNotNull { it.toFloatOrNull() }.orEmpty(),
         skipLearning = prefs.getBoolean("skipLearning", true),
         skipStrength = prefs.getInt("skipStrength", 2).coerceIn(1, 3),
         mixGroups = prefs.getBoolean("mixGroups", true),
@@ -310,6 +322,10 @@ class Store(context: Context) {
             .putInt("pauseFadeMs", s.pauseFadeMs)
             .putBoolean("sameVolume", s.sameVolume)
             .putBoolean("hiFi", s.hiFi)
+            .putBoolean("tuning", s.tuning)
+            .putString("tuningProfile", s.tuningProfile.name)
+            .putString("tuningDevice", s.tuningDevice)
+            .putString("tuningGains", s.tuningGains.joinToString(","))
             .putBoolean("skipLearning", s.skipLearning)
             .putInt("skipStrength", s.skipStrength)
             .putBoolean("mixGroups", s.mixGroups)
