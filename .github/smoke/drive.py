@@ -234,6 +234,13 @@ def step(name, fn):
                 f.write(adb("logcat", "-d", "-t", "400", timeout=20))
         except Exception as clue_error:  # noqa: BLE001
             print(f"      (couldn't save clues: {clue_error})", flush=True)
+        # Start again from Home, so one stuck screen doesn't fail every step after it.
+        try:
+            adb("shell", "am", "force-stop", "app.navimuse")
+            adb("shell", "am", "start", "-n", "app.navimuse/.MainActivity")
+            time.sleep(5)
+        except Exception as restart_error:  # noqa: BLE001
+            print(f"      (couldn't restart the app: {restart_error})", flush=True)
         return False
 
 
@@ -578,7 +585,7 @@ def settings_and_dark():
 
 
 def earbud_tuning():
-    """The page opens, and turning it on without the earbuds leaves the sound alone."""
+    """The page opens, a song plays with it on, and without the earbuds nothing is tuned."""
     adb("shell", "am", "start", "-n", "app.navimuse/.MainActivity")
     time.sleep(2)
     tap(text="Home")
@@ -590,11 +597,33 @@ def earbud_tuning():
     tap(text="Rtings")
     time.sleep(1)
     shot("17c-earbud-tuning")
+    assert find(text="On now", contains=True) is None, "it tuned something that isn't the earbuds"
     scroll_to("Bluetooth codec")
     scroll_to("Bluetooth settings")
     shot("17d-earbud-codec")
     back()
     back()
+    tap(text="Collection")
+    tap(text="Albums")
+    tap(text="Square Album")
+    tap(desc="Play")
+    wait_for(desc="Pause", timeout=30)
+
+    def position():
+        out = adb("shell", "dumpsys", "media_session")
+        return re.findall(r"state=PLAYING\(3\), position=(\d+)|state=3, position=(\d+)", out)
+
+    time.sleep(4)
+    first_look = position()
+    shot("17e-playing-with-tuning-on")
+    assert first_look, "no song is playing"
+    # The song's own clock moves only when sound really goes out.
+    adb("shell", "input", "keyevent", "KEYCODE_MEDIA_PAUSE")
+    time.sleep(2)
+    paused = adb("shell", "dumpsys", "media_session")
+    at = [int(p) for p in re.findall(r"state=(?:PAUSED\(2\)|2), position=(\d+)", paused)]
+    assert at and max(at) > 2000, f"the song didn't move on: {at}"
+    adb("shell", "input", "keyevent", "KEYCODE_MEDIA_PLAY")
 
 
 def downloads():
@@ -1346,6 +1375,8 @@ def background_playback():
 
 
 ok = True
+# Just the steps whose name matches this (signing in always runs); empty: all of them.
+ONLY = os.environ.get("SMOKE_ONLY", "")
 for name, fn in [
     ("log in", login),
     ("collection", library),
@@ -1383,6 +1414,8 @@ for name, fn in [
     # Last, so if it ever freezes the phone again the other checks have already run.
     ("fine-tune: exact background colour", fine_tune),
 ]:
+    if ONLY and name != "log in" and not re.search(ONLY, name):
+        continue
     ok = step(name, fn) and ok
 
 # The phone's logs, if it still answers.
