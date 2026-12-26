@@ -52,8 +52,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.audio.AudioSink
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import app.navimuse.downloads.Downloads
@@ -418,20 +416,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** Follows Hi-Fi mode, and a USB DAC being plugged in or out. */
     private fun watchHiFi() {
-        player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
-                rate = audioTrackConfig.sampleRate
-                if (HiFi.active(app.settings.value)) HiFi.playing(this@PlaybackService, rate)
-            }
-        })
         scope.launch {
             combine(app.settings, HiFi.dac) { s, dac -> if (s.hiFi) dac else null }.distinctUntilChanged().collect { dac ->
-                if (dac != null) {
-                    if (rate > 0) HiFi.playing(this@PlaybackService, rate)
-                    playOriginalsNext()
-                } else if (!app.settings.value.hiFi) {
-                    HiFi.stop(this@PlaybackService)
-                }
+                if (dac != null) playOriginalsNext()
                 fades?.refreshLevel()
             }
         }
@@ -448,9 +435,6 @@ class PlaybackService : MediaLibraryService() {
             }
         }
     }
-
-    /** The sample rate of the audio output now. */
-    private var rate = 0
 
     /** Hi-Fi mode came on: songs after this one that were going to be converted play as originals. */
     private fun playOriginalsNext() {

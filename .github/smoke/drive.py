@@ -504,7 +504,7 @@ def search():
 def album_and_artist():
     tap(text="Collection")
     tap(text="Albums")
-    tap(text="Square Album")
+    tap_node(scroll_to("Square Album"))
     wait_for(desc="Instant Mix")
     time.sleep(2)
     shot("14-album")
@@ -605,7 +605,7 @@ def earbud_tuning():
     back()
     tap(text="Collection")
     tap(text="Albums")
-    tap(text="Square Album")
+    tap_node(scroll_to("Square Album"))
     tap(text="Play")
     wait_for(desc="Pause", timeout=30)
 
@@ -637,7 +637,7 @@ def downloads():
     back()
     tap(text="Collection")
     tap(text="Albums")
-    tap(text="Square Album")
+    tap_node(scroll_to("Square Album"))
     tap(desc="Download")
     wait_for(desc="Remove download", timeout=90)
     shot("20-album-downloaded")

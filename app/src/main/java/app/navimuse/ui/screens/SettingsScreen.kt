@@ -562,17 +562,14 @@ private fun PlaybackSettings(vm: AppViewModel) {
         Route.TuningPage,
     )
     val dac by app.navimuse.playback.HiFi.dac.collectAsState()
-    val dacOutput by app.navimuse.playback.HiFi.output.collectAsState()
     SwitchRow(
         "Hi-Fi mode with a USB DAC",
-        "While a DAC is plugged in: original files even on mobile data (uses much more data), 24-bit songs kept in full, the DAC at " +
-            "each song's own sample rate, and no crossfade or volume matching. Set the phone's volume to full and turn it down on the " +
-            "DAC or amp, if it has a volume control. " +
+        "While a DAC is plugged in: original files even on mobile data (uses much more data), 24-bit songs kept in full, and no " +
+            "crossfade or volume matching. Counts from the next song. " +
             when {
                 dac == null -> "No DAC plugged in now."
-                !settings.hiFi -> "$dac is plugged in."
-                dacOutput != null -> "$dac is playing at $dacOutput."
-                else -> "$dac is plugged in. Its sample rate shows here once a song plays, if the phone can set it (Android 14 or newer)."
+                settings.hiFi -> "On for $dac."
+                else -> "$dac is plugged in."
             },
         settings.hiFi,
     ) { on -> vm.updateSettings { it.copy(hiFi = on) } }
