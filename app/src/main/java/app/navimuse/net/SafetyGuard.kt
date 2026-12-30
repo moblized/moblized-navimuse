@@ -133,7 +133,7 @@ object SafetyGuard {
 
     /**
      * Requests to Navidrome's own (non-Subsonic) API: signing in, reading one song's details to
-     * learn where its file really is, and the server's list of libraries. The only changes: one
+     * learn where its file really is, and the server's lists of libraries and accounts. The only changes: one
      * new account right after you confirm it, and giving that new account its libraries. An
      * account that's already there is never changed or deleted.
      */
@@ -145,6 +145,8 @@ object SafetyGuard {
             m == "POST" && clean.endsWith("/auth/login") -> true
             m == "GET" && songPath.matches(clean) -> true
             m == "GET" && clean.endsWith("/api/library") -> true
+            // The list of accounts (admins only), to pick who gets a copy of your logins.
+            m == "GET" && clean.endsWith("/api/user") -> true
             m == "POST" && clean.endsWith("/api/user") -> {
                 // Used up either way: one confirmation, one new account.
                 val until = accountCreateUntil

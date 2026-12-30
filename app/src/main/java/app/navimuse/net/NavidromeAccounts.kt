@@ -48,6 +48,14 @@ object NavidromeApi {
         }
     }
 
+    /** The usernames in Navidrome's list of accounts, A to Z. */
+    fun userNames(json: String): List<String> {
+        val a = JSONArray(json)
+        return (0 until a.length()).mapNotNull { i ->
+            a.optJSONObject(i)?.optString("userName")?.takeIf { it.isNotBlank() && it != "null" }
+        }.sortedBy { it.lowercase() }
+    }
+
     /**
      * What a refused request says, in words: Navidrome answers like
      * {"errors": {"userName": "ra.validation.unique"}} or {"error": "…"}.

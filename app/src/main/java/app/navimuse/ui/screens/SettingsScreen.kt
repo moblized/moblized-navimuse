@@ -295,6 +295,14 @@ private fun GeneralSettings(vm: AppViewModel, onRemove: (app.navimuse.data.Store
         )
     }
     if (creating) CreateAccountDialog(vm) { creating = false }
+    if (isAdmin == true) {
+        LinkRow(
+            "Copy logins to accounts",
+            "Pick which of your logins to copy (TIDAL, Tidarr…) and which accounts get them",
+            Icons.Filled.ContentCopy,
+            Route.CopyLoginsPage,
+        )
+    }
 
     if (shown) {
         Group("Other devices")

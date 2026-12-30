@@ -301,21 +301,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // --- another device ------------------------------------------------------------------------
 
     /**
-     * This phone's setup as a code for another device: AudioMuse-AI, TIDAL, Tidarr, the NAS Trash
-     * folder, the settings and the server's address; with [withLogin], your Navidrome username and
-     * password too (else the other device signs in with its own account).
+     * This phone's setup as a code for another device, with only the [parts] picked (AudioMuse-AI,
+     * TIDAL, Tidarr, the NAS Trash folder, the settings) and the server's address. With [account],
+     * its Navidrome login too (else the other device signs in, or stays signed in, with its own).
      */
-    fun setupCode(withLogin: Boolean): String {
-        val l = login.value
+    fun setupCode(account: Store.Account?, parts: Set<DeviceSetup.Part>): String {
+        val server = account?.let { DeviceSetup.Server(it.baseUrl, it.username, it.password) }
+            ?: login.value?.let { DeviceSetup.Server(it.baseUrl, "", "") }
         return DeviceSetup.encode(
             DeviceSetup.Setup(
-                server = l?.let { DeviceSetup.Server(it.baseUrl, if (withLogin) it.username else "", if (withLogin) it.password else "") },
+                server = server,
                 audioMuse = app.audioMuseLogin.value,
                 tidal = app.tidalLogin.value,
                 tidarr = app.tidarrLogin.value,
                 share = app.shareLogin.value,
                 settings = DeviceSetup.settingsJson(settings.value),
-            ),
+            ).only(parts),
         )
     }
 
@@ -324,14 +325,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val r = useSetup(text)
             say(
-                r.error ?: if (r.address != null) "Copied the setup from your other device (you stay signed in as you are)"
-                else "Copied the setup from your other device",
+                r.error ?: buildString {
+                    append(if (r.copied.isEmpty()) "Nothing else to copy in that code" else "Copied " + r.copied.joinToString(", ") { it.short })
+                    if (r.address != null) append(" (you stay signed in as you are)") else login.value?.let { append(". Signed in as ${it.username}") }
+                },
             )
         }
     }
 
-    /** What using a setup code did: [error], or done, with [address] to sign in at when it had no login. */
-    data class SetupResult(val error: String? = null, val address: String? = null)
+    /** What using a setup code did: [error], or [copied], with [address] to sign in at when it had no login. */
+    data class SetupResult(val error: String? = null, val address: String? = null, val copied: Set<DeviceSetup.Part> = emptySet())
 
     /**
      * Sets this phone up from a code scanned off another device. The Navidrome login is tried
@@ -353,7 +356,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         setup.tidarr?.let { app.saveTidarr(it) }
         setup.share?.let { app.saveShare(it) }
         setup.settings?.let { o -> app.updateSettings { DeviceSetup.applySettings(o, it) } }
-        return SetupResult(address = server?.url?.takeIf { !server.hasLogin })
+        return SetupResult(address = server?.url?.takeIf { !server.hasLogin }, copied = setup.parts)
     }
 
     // --- accounts ----------------------------------------------------------------------------
@@ -593,6 +596,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return runCatching { NavidromeNative(app.http, l).libraries() }.getOrDefault(emptyList())
     }
 
+    /** The usernames of every account on your Navidrome (null when it can't say). */
+    suspend fun navidromeUserNames(): List<String>? {
+        val l = login.value ?: return null
+        return try {
+            NavidromeNative(app.http, l).userNames()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** What creating an account did: [error], or made; [made] can also be true with an error about its libraries. */
     data class CreateResult(val made: Boolean, val error: String? = null)
 
@@ -613,19 +628,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return CreateResult(made, error?.let { friendly(it) })
     }
 
-    /**
-     * A setup code that signs another phone in as the account you just made: the server, its
-     * login and your settings. None of your other logins (AudioMuse-AI, TIDAL, Tidarr, NAS).
-     */
-    fun newAccountCode(userName: String, password: String): String {
-        val l = login.value
-        return DeviceSetup.encode(
-            DeviceSetup.Setup(
-                server = l?.let { DeviceSetup.Server(it.baseUrl, userName.trim(), password) },
-                settings = DeviceSetup.settingsJson(settings.value),
-            ),
-        )
-    }
+    /** A setup code that signs another phone in as the account you just made, with the [parts] you picked. */
+    fun newAccountCode(userName: String, password: String, parts: Set<DeviceSetup.Part>): String =
+        setupCode(login.value?.let { Store.Account(it.baseUrl, userName.trim(), password) }, parts)
 
     /** Tests and saves the optional AudioMuse-AI connection. Returns an error message, or null. */
     suspend fun saveAudioMuse(address: String, token: String, serverName: String): String? {
