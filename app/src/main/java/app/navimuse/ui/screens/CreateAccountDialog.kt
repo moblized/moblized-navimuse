@@ -180,10 +180,10 @@ fun CreateAccountDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         OutlinedButton(onClick = { showCode = true }, modifier = Modifier.fillMaxWidth()) { Text("Show a sign-in code for their phone") }
                     } else {
                         val code = remember(who, password, parts) { vm.newAccountCode(who, password, parts) }
-                        QrCode(code, 240.dp, Modifier.align(Alignment.CenterHorizontally))
+                        QrCode(code, 264.dp, Modifier.align(Alignment.CenterHorizontally))
                         Text(
                             "On their phone: install NaviMuse (Settings → Set up another device has the download code), open it, " +
-                                "tap Copy from another device and scan this. They're signed in as $who, with what you ticked.",
+                                "tap Copy from another device and scan this (the phone's own camera app won't do it). They're signed in as $who, with what you ticked.",
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

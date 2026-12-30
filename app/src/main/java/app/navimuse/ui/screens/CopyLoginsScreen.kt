@@ -36,6 +36,7 @@ import app.navimuse.ui.components.CardTone
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.InfoCard
 import app.navimuse.ui.components.QrCode
+import app.navimuse.ui.components.pageQrSize
 
 /**
  * Who one code is for: an [account] kept on this phone (the code signs their phone in too), or
@@ -152,7 +153,7 @@ fun CopyLoginsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 val code = remember(now, picked) { vm.setupCode(now.account, picked) }
-                QrCode(code, 300.dp, Modifier.align(Alignment.CenterHorizontally))
+                QrCode(code, pageQrSize(), Modifier.align(Alignment.CenterHorizontally))
                 Text(
                     if (now.account != null) {
                         "On $who's phone, open NaviMuse, tap Copy from another device on the sign-in screen and scan this. " +
@@ -165,6 +166,12 @@ fun CopyLoginsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Use NaviMuse's own scanner: the phone's camera app won't do it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
