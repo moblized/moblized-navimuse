@@ -41,6 +41,7 @@ import app.navimuse.ui.components.CardTone
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.InfoCard
 import app.navimuse.ui.components.QrCode
+import app.navimuse.ui.components.pageQrSize
 import app.navimuse.update.Updater
 
 /**
@@ -118,9 +119,9 @@ fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
                 )
                 Button(onClick = { showing = true }, modifier = Modifier.fillMaxWidth()) { Text("Show setup code") }
             } else {
-                QrCode(code, 300.dp, Modifier.align(Alignment.CenterHorizontally))
+                QrCode(code, pageQrSize(), Modifier.align(Alignment.CenterHorizontally))
                 Text(
-                    "Scan it from the other device. Leave this page and it's gone.",
+                    "Scan it with Copy from another device in NaviMuse there; the camera app won't do it. Leave this page and it's gone.",
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -106,8 +106,29 @@ object DeviceSetup {
         )
     }
 
-    /** [s] as JSON, for the code: everything but the custom theme and icon pack (they're per device). */
-    fun settingsJson(s: Settings): JSONObject = JSONObject()
+    /** In a code's settings: only what's changed from NaviMuse's defaults is listed. */
+    private const val COMPACT = "compact"
+
+    /**
+     * [s] as JSON, for the code: everything but the custom theme and icon pack (they're per device).
+     * Only what differs from the defaults is listed: all of it made a QR code too fine for a phone
+     * camera to read off a screen.
+     */
+    fun settingsJson(s: Settings): JSONObject {
+        val out = changed(allSettings(s), allSettings(Settings()))
+        // The look is JSON inside the JSON: the same goes for it.
+        if (out.has("look")) out.put("look", changed(JSONObject(s.look.toJson()), JSONObject(Look().toJson())).toString())
+        return out.put(COMPACT, true)
+    }
+
+    /** What's in [o] that isn't the same in [defaults]. */
+    private fun changed(o: JSONObject, defaults: JSONObject): JSONObject {
+        val out = JSONObject()
+        o.keys().forEach { k -> if (o.get(k).toString() != defaults.opt(k)?.toString()) out.put(k, o.get(k)) }
+        return out
+    }
+
+    private fun allSettings(s: Settings): JSONObject = JSONObject()
         .put("theme", s.theme.name)
         .put("wifiQuality", s.wifiQuality.name)
         .put("mobileQuality", s.mobileQuality.name)
@@ -138,8 +159,14 @@ object DeviceSetup {
         .put("cacheDailyMixes", s.cacheDailyMixes)
         .put("cacheLimitMb", s.cacheLimitMb)
 
-    /** [base] with the settings in [o] put in (anything missing or unknown stays as it is). */
-    fun applySettings(o: JSONObject, base: Settings): Settings {
+    /**
+     * [base] with the settings in [o] put in. In a compact code, anything missing is the default;
+     * in one from an older NaviMuse, it stays as it is.
+     */
+    fun applySettings(o: JSONObject, base: Settings): Settings =
+        if (o.optBoolean(COMPACT)) putIn(o, putIn(allSettings(Settings()), base)) else putIn(o, base)
+
+    private fun putIn(o: JSONObject, base: Settings): Settings {
         fun bool(name: String, d: Boolean) = if (o.has(name)) o.optBoolean(name, d) else d
         fun int(name: String, d: Int) = if (o.has(name)) o.optInt(name, d) else d
         return base.copy(

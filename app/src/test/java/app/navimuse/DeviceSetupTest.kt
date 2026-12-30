@@ -4,6 +4,7 @@ import app.navimuse.data.DeviceSetup
 import app.navimuse.data.DeviceSetup.Part
 import app.navimuse.data.DeviceSetup.Server
 import app.navimuse.data.DeviceSetup.Setup
+import app.navimuse.data.Look
 import app.navimuse.data.Quality
 import app.navimuse.data.Settings
 import app.navimuse.net.AudioMuseLogin
@@ -56,6 +57,24 @@ class DeviceSetupTest {
         // A custom theme and icon pack are per device.
         assertEquals("theirs", there.themeId)
         assertNull(there.iconPack)
+    }
+
+    @Test
+    fun settingsAreSmallInTheCodeAndStillReplaceTheirs() {
+        val mine = Settings(mixSize = 80, look = Look(gridColumns = 4))
+        val code = DeviceSetup.encode(Setup(settings = DeviceSetup.settingsJson(mine)))
+        assertTrue("code is ${code.length} long", code.length < 200)
+        // What I left at the default goes back to it there, too.
+        val theirs = Settings(mixSize = 20, scrobble = false, crossfadeSeconds = 9, autoDownloadPlaylists = setOf("x"), look = Look(gridColumns = 2, swipeArt = false))
+        assertEquals(mine, DeviceSetup.applySettings(DeviceSetup.decode(code)!!.settings!!, theirs))
+        assertEquals(Settings(), DeviceSetup.applySettings(DeviceSetup.settingsJson(Settings()), theirs))
+    }
+
+    @Test
+    fun aCodeFromAnOlderVersionLeavesWhatItDoesNotSay() {
+        val there = DeviceSetup.applySettings(org.json.JSONObject().put("mixSize", 100), Settings(crossfadeSeconds = 9))
+        assertEquals(100, there.mixSize)
+        assertEquals(9, there.crossfadeSeconds)
     }
 
     @Test
