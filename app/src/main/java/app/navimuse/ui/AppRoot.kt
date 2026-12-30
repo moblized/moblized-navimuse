@@ -149,6 +149,7 @@ sealed interface Route {
     data object TastesPage : Route
     /** Install NaviMuse on another device and copy this setup to it. */
     data object DeviceSetupPage : Route
+    data object CopyLoginsPage : Route
     data object Safety : Route
 }
 
@@ -332,6 +333,7 @@ fun AppRoot(vm: AppViewModel) {
                                 Route.TuningPage -> app.navimuse.ui.screens.TuningScreen(vm, onBack)
                                 Route.TastesPage -> app.navimuse.ui.screens.TastePicker(vm, firstTime = false, onClose = onBack)
                                 Route.DeviceSetupPage -> app.navimuse.ui.screens.DeviceSetupScreen(vm, onBack)
+                                Route.CopyLoginsPage -> app.navimuse.ui.screens.CopyLoginsScreen(vm, onBack)
                                 Route.Safety -> SafetyScreen(vm, onBack)
                             }
                         }

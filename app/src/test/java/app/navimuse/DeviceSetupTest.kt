@@ -1,6 +1,7 @@
 package app.navimuse
 
 import app.navimuse.data.DeviceSetup
+import app.navimuse.data.DeviceSetup.Part
 import app.navimuse.data.DeviceSetup.Server
 import app.navimuse.data.DeviceSetup.Setup
 import app.navimuse.data.Quality
@@ -55,6 +56,29 @@ class DeviceSetupTest {
         // A custom theme and icon pack are per device.
         assertEquals("theirs", there.themeId)
         assertNull(there.iconPack)
+    }
+
+    @Test
+    fun onlyWhatWasPickedGoes() {
+        val setup = everything.copy(settings = DeviceSetup.settingsJson(Settings()))
+        assertEquals(Part.entries.toSet(), setup.parts)
+        val back = DeviceSetup.decode(DeviceSetup.encode(setup.only(setOf(Part.TIDAL, Part.TIDARR))))!!
+        assertEquals(setOf(Part.TIDAL, Part.TIDARR), back.parts)
+        assertEquals(everything.tidal, back.tidal)
+        assertEquals(everything.tidarr, back.tidarr)
+        assertNull(back.audioMuse)
+        assertNull(back.share)
+        assertNull(back.settings)
+        assertEquals(everything.server, back.server)
+        // Each one alone is that one alone.
+        Part.entries.forEach { assertEquals(setOf(it), DeviceSetup.decode(DeviceSetup.encode(setup.only(setOf(it))))!!.parts) }
+    }
+
+    @Test
+    fun pickingSomethingNotSetUpAddsNothing() {
+        val setup = Setup(tidal = TidalLogin("a", "b"))
+        assertEquals(setOf(Part.TIDAL), setup.only(Part.entries.toSet()).parts)
+        assertEquals(emptySet<Part>(), setup.only(setOf(Part.SHARE)).parts)
     }
 
     @Test

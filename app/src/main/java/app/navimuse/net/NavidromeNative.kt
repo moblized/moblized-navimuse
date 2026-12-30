@@ -135,6 +135,11 @@ class NavidromeNative(private val http: OkHttpClient, private val login: ServerL
         NavidromeApi.libraries(call("GET", "/api/library"))
     }
 
+    /** The usernames of every account on the server (an admin's question). */
+    suspend fun userNames(): List<String> = withContext(Dispatchers.IO) {
+        NavidromeApi.userNames(call("GET", "/api/user"))
+    }
+
     /**
      * Creates [account] and gives it [libraryIds] (every library when empty), as an admin; returns
      * its id. SafetyGuard sends it only right after you confirm it in the app

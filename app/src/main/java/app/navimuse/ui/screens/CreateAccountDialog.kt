@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import app.navimuse.data.DeviceSetup
 import app.navimuse.net.NavidromeApi
 import app.navimuse.net.NavidromeLibrary
 import app.navimuse.net.NewAccount
@@ -71,6 +72,8 @@ fun CreateAccountDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<String?>(null) }
     var showCode by remember { mutableStateOf(false) }
+    // Your settings as before; your other logins only if you tick them.
+    var parts by remember { mutableStateOf(setOf(DeviceSetup.Part.SETTINGS)) }
 
     LaunchedEffect(Unit) {
         val libs = vm.navidromeLibraries()
@@ -172,14 +175,15 @@ fun CreateAccountDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (!showCode) {
+                        Text("Copy to their phone too", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                        SetupParts(vm, parts) { parts = it }
                         OutlinedButton(onClick = { showCode = true }, modifier = Modifier.fillMaxWidth()) { Text("Show a sign-in code for their phone") }
                     } else {
-                        val code = remember(who, password) { vm.newAccountCode(who, password) }
+                        val code = remember(who, password, parts) { vm.newAccountCode(who, password, parts) }
                         QrCode(code, 240.dp, Modifier.align(Alignment.CenterHorizontally))
                         Text(
                             "On their phone: install NaviMuse (Settings → Set up another device has the download code), open it, " +
-                                "tap Copy from another device and scan this. They're signed in as $who with your settings; " +
-                                "none of your other logins go with it.",
+                                "tap Copy from another device and scan this. They're signed in as $who, with what you ticked.",
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

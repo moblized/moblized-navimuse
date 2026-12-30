@@ -65,7 +65,9 @@ class SafetyGuardTest {
         assertTrue(nativeBlocked("DELETE", "/api/song/abc"))
         assertTrue(nativeBlocked("DELETE", "/api/missing"))
         assertTrue(nativeBlocked("PUT", "/api/song/abc"))
-        assertTrue(nativeBlocked("GET", "/api/user"))
+        assertFalse("reading the list of accounts", nativeBlocked("GET", "/api/user"))
+        assertTrue(nativeBlocked("DELETE", "/api/user"))
+        assertTrue(nativeBlocked("PUT", "/api/user"))
         assertTrue(nativeBlocked("GET", "/api/song/../user"))
         assertTrue(nativeBlocked("POST", "/api/playlist"))
     }

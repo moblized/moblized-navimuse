@@ -32,7 +32,36 @@ object DeviceSetup {
         val tidarr: TidarrLogin? = null,
         val share: ShareLogin? = null,
         val settings: JSONObject? = null,
-    )
+    ) {
+        /** What's in it besides the Navidrome login. */
+        val parts: Set<Part>
+            get() = buildSet {
+                if (audioMuse != null) add(Part.AUDIOMUSE)
+                if (tidal != null) add(Part.TIDAL)
+                if (tidarr != null) add(Part.TIDARR)
+                if (share != null) add(Part.SHARE)
+                if (settings != null) add(Part.SETTINGS)
+            }
+
+        /** The same setup with only [chosen] left in (and the Navidrome server, as it is). */
+        fun only(chosen: Set<Part>): Setup = Setup(
+            server = server,
+            audioMuse = audioMuse.takeIf { Part.AUDIOMUSE in chosen },
+            tidal = tidal.takeIf { Part.TIDAL in chosen },
+            tidarr = tidarr.takeIf { Part.TIDARR in chosen },
+            share = share.takeIf { Part.SHARE in chosen },
+            settings = settings.takeIf { Part.SETTINGS in chosen },
+        )
+    }
+
+    /** What can be picked to go in a code. [short] is how it's named once copied. */
+    enum class Part(val label: String, val short: String, val detail: String) {
+        AUDIOMUSE("AudioMuse-AI", "AudioMuse-AI", "Mood search. Its token has admin rights on AudioMuse-AI."),
+        TIDAL("TIDAL app", "TIDAL", "TIDAL in Search, imports and new releases."),
+        TIDARR("Tidarr", "Tidarr", "Downloads from TIDAL to your server."),
+        SHARE("Music folder (NAS)", "the music folder", "For the Trash, which only admins can use. Holds your NAS password."),
+        SETTINGS("Settings and look", "the settings", "Replaces the settings on their phone with yours."),
+    }
 
     /** [setup] as a code: "navimuse-setup:1:" and the compressed JSON, URL-safe base64. */
     fun encode(setup: Setup): String {

@@ -11,12 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -31,20 +31,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.navimuse.data.DeviceSetup
+import app.navimuse.data.Store
 import app.navimuse.ui.AppViewModel
 import app.navimuse.ui.components.CardTone
 import app.navimuse.ui.components.FloatingTopBar
 import app.navimuse.ui.components.InfoCard
 import app.navimuse.ui.components.QrCode
-import app.navimuse.ui.icons.Icon
 import app.navimuse.update.Updater
 
 /**
  * Set up another device in two scans: one installs NaviMuse (its download page), the other copies
- * this phone's setup into it (logins, AudioMuse-AI, TIDAL, Tidarr, NAS Trash, settings), with or
- * without your own Navidrome login.
+ * what you tick of this phone's setup into it (AudioMuse-AI, TIDAL, Tidarr, NAS Trash, settings),
+ * with or without your own Navidrome login.
  */
 @Composable
 fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
@@ -55,7 +57,12 @@ fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
     val share by vm.shareLogin.collectAsState()
     var withLogin by remember { mutableStateOf(true) }
     var showing by remember { mutableStateOf(false) }
-    val code = remember(withLogin, showing, login, audioMuse, tidal, tidarr, share) { if (showing) vm.setupCode(withLogin) else null }
+    var parts by remember { mutableStateOf(DeviceSetup.Part.entries.toSet()) }
+    val code = remember(withLogin, parts, showing, login, audioMuse, tidal, tidarr, share) {
+        if (!showing) return@remember null
+        val me = login?.takeIf { withLogin }?.let { Store.Account(it.baseUrl, it.username, it.password) }
+        vm.setupCode(me, parts)
+    }
 
     // While the code (passwords and all) is up: no screenshots, and bright enough to scan.
     SecretCodeShowing(showing)
@@ -95,12 +102,8 @@ fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
                 Switch(withLogin, onCheckedChange = { withLogin = it })
             }
-            Included(if (withLogin) "Navidrome login (${login?.username})" else "Navidrome address", true)
-            Included("AudioMuse-AI", audioMuse != null)
-            Included("TIDAL app", tidal != null)
-            Included("Tidarr", tidarr != null)
-            Included("Music folder for the Trash (NAS)", share != null)
-            Included("Settings and the look you've set", true)
+            Text("Copy these too", style = MaterialTheme.typography.titleSmall)
+            SetupParts(vm, parts) { parts = it }
             Text(
                 "Not copied: a custom theme or icon pack (they're per device), and downloads.",
                 style = MaterialTheme.typography.bodySmall,
@@ -109,7 +112,7 @@ fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
             if (code == null) {
                 InfoCard(
                     title = "It holds your passwords",
-                    body = "The code has the passwords for what's listed above. Show it only to your own devices; it can't be screenshotted.",
+                    body = "The code has the passwords for what's ticked above. Show it only to your own devices; it can't be screenshotted.",
                     icon = Icons.Filled.Lock,
                     tone = CardTone.WARNING,
                 )
@@ -129,19 +132,59 @@ fun DeviceSetupScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
+/**
+ * Tick boxes for what goes in a code besides the Navidrome login. What isn't set up on this phone
+ * can't be ticked (and never goes in, whatever [chosen] says).
+ */
 @Composable
-private fun Included(label: String, yes: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(
-            if (yes) Icons.Filled.CheckCircle else Icons.Filled.RemoveCircleOutline,
-            null,
-            tint = if (yes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            if (yes) label else "$label (not set up here)",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (yes) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+internal fun SetupParts(vm: AppViewModel, chosen: Set<DeviceSetup.Part>, onChange: (Set<DeviceSetup.Part>) -> Unit) {
+    val here = setUpHere(vm)
+    Column {
+        DeviceSetup.Part.entries.forEach { part ->
+            val able = part in here
+            TickRow(
+                title = part.label,
+                detail = if (able) part.detail else "Not set up on this phone",
+                on = able && part in chosen,
+                enabled = able,
+            ) { onChange(if (it) chosen + part else chosen - part) }
+        }
+    }
+}
+
+/** What this phone has to copy. */
+@Composable
+internal fun setUpHere(vm: AppViewModel): Set<DeviceSetup.Part> {
+    val audioMuse by vm.audioMuseLogin.collectAsState()
+    val tidal by vm.tidalLogin.collectAsState()
+    val tidarr by vm.tidarrLogin.collectAsState()
+    val share by vm.shareLogin.collectAsState()
+    return buildSet {
+        if (audioMuse != null) add(DeviceSetup.Part.AUDIOMUSE)
+        if (tidal != null) add(DeviceSetup.Part.TIDAL)
+        if (tidarr != null) add(DeviceSetup.Part.TIDARR)
+        if (share != null) add(DeviceSetup.Part.SHARE)
+        add(DeviceSetup.Part.SETTINGS)
+    }
+}
+
+/** A tick box with a title and a line about it; the whole row can be tapped. */
+@Composable
+internal fun TickRow(title: String, detail: String?, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Checkbox(on, onCheckedChange = null, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
     }
 }
 

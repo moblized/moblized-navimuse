@@ -170,4 +170,11 @@ class NavidromeAccountsTest {
         }
         assertEquals(1, server.requestCount)
     }
+
+    @Test
+    fun theListOfAccountsIsReadByUsername() {
+        val json = """[{"id":"1","userName":"sam","name":"Sam","isAdmin":false},{"id":"2","userName":"Anna"},{"id":"3"}]"""
+        assertEquals(listOf("Anna", "sam"), NavidromeApi.userNames(json))
+        assertEquals(emptyList<String>(), NavidromeApi.userNames("[]"))
+    }
 }
