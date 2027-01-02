@@ -121,8 +121,10 @@ object SongMatch {
     fun query(w: WantedSong): String = (plain(w.title) + " " + w.artists.firstOrNull()?.let(::plain).orEmpty()).trim()
 
     /**
-     * How well [song] fits [w]: 0 means no. The titles must match (once plain); a matching artist
-     * or a length within a few seconds makes it sure. With no artist known, the title alone does.
+     * How well [song] fits [w]: 0 means no. The titles must match (once plain), and so must the
+     * artist: plenty of songs share a title, and some of those a length too. Only when the artists
+     * can't be compared does the same title and length do; for a list that gave neither artist nor
+     * TIDAL song, the title alone.
      */
     fun score(w: WantedSong, song: Song): Int {
         val wt = plain(w.title)
@@ -133,21 +135,42 @@ object SongMatch {
             (wt.length >= 4 && st.startsWith(wt)) || (st.length >= 4 && wt.startsWith(st)) -> 2
             else -> return 0
         }
-        val sa = plain(song.artist)
-        val artist = when {
-            w.artists.isEmpty() -> 0
-            w.artists.any { plain(it).let { a -> a.isNotEmpty() && (a == sa || sa.contains(a) || a.contains(sa)) } } -> 3
-            else -> -1
-        }
+        val same = sameArtist(w.artists, song.artist)
         val length = if (w.durationSec > 0 && song.duration > 0) {
             if (kotlin.math.abs(w.durationSec - song.duration) <= 5) 1 else -1
         } else {
             0
         }
-        // A known artist that doesn't match is a different song, unless everything else is exact.
-        if (artist < 0 && !(title == 3 && length > 0)) return 0
-        return title + artist + length
+        return when {
+            same == true -> title + 3 + length
+            same == false -> 0
+            title == 3 && length > 0 -> title + length
+            w.artists.isEmpty() && w.tidalId == null -> title + length
+            else -> 0
+        }
     }
+
+    /** Whether one of [names] is (among) the library's [artist]; null when that can't be told. */
+    private fun sameArtist(names: List<String>, artist: String): Boolean? {
+        val theirs = (listOf(artist) + artist.split(Regex("\\s*[•;,]\\s*|\\s+(?:feat|ft)\\.?\\s+", RegexOption.IGNORE_CASE)))
+            .map(::plainArtist).filter { it.isNotEmpty() }
+        if (names.isEmpty() || theirs.isEmpty() || theirs.first() in noArtist) return null
+        val wanted = names.map(::plainArtist)
+        val same = wanted.filter { it.isNotEmpty() }.any { a ->
+            theirs.any { b ->
+                // Whole words only ("Beatles" in "The Beatles", not "Ant" in "Tantric"), or the same but for spaces.
+                " $b ".contains(" $a ") || " $a ".contains(" $b ") || a.replace(" ", "") == b.replace(" ", "")
+            }
+        }
+        // A name in another alphabet has no plain form to compare.
+        return if (!same && wanted.any { it.isEmpty() }) null else same
+    }
+
+    private val noArtist = setOf("unknown artist", "various artists", "various")
+
+    /** [plain], with the signs some names use for letters read as them: "P!nk", "Ke$ha". */
+    private fun plainArtist(s: String): String =
+        plain(s.replace(Regex("(?<=\\p{L})!(?=\\p{L})"), "i").replace(Regex("\\$(?=\\p{L})|(?<=\\p{L})\\$"), "s"))
 
     /** Every fit for [w] among [candidates], best first (a tie keeps the server's order). */
     fun ranked(w: WantedSong, candidates: List<Song>): List<Song> =

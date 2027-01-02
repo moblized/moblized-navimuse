@@ -8,6 +8,7 @@ import app.navimuse.net.TidalLinks
 import app.navimuse.net.TidalParse
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -133,6 +134,42 @@ class ImportTest {
         assertEquals("c", SongMatch.best(WantedSong("Hero - Remastered 2011", listOf("Skillet")), library)?.id)
         assertTrue(SongMatch.score(WantedSong("Hero (feat. Someone)", listOf("Skillet")), library[2]) > 0)
         assertEquals("your disease saliva", SongMatch.query(WantedSong("Your Disease (2021 Version)", listOf("Saliva"))))
+    }
+
+    /** From a real import: a metal playlist's songs "found" as old songs that only share the title. */
+    @Test
+    fun sameTitleByAnotherArtistIsNotTheSong() {
+        val library = listOf(song("Down The Road", "Steve Earle", 159, "earle"), song("Mourning", "Tantric", 260, "tantric"))
+        // Even when the lengths happen to agree.
+        assertNull(SongMatch.best(WantedSong("Down The Road", listOf("Some Metal Band"), 161, tidalId = "1"), library))
+        assertNull(SongMatch.best(WantedSong("Mourning", listOf("Another Band", "Guest"), 260, tidalId = "2"), library))
+        // Nor when one name only sits inside a word of the other.
+        assertNull(SongMatch.best(WantedSong("Mourning", listOf("Ant"), 200, tidalId = "3"), library))
+        // TIDAL did not say who it's by: the title alone isn't enough, title and length are.
+        assertNull(SongMatch.best(WantedSong("Mourning", durationSec = 200, tidalId = "4"), library))
+        assertNull(SongMatch.best(WantedSong("Mourning", tidalId = "4"), library))
+        assertEquals("tantric", SongMatch.best(WantedSong("Mourning", durationSec = 259, tidalId = "4"), library)?.id)
+        // A pasted title with nothing else still finds it.
+        assertEquals("tantric", SongMatch.best(WantedSong("Mourning"), library)?.id)
+    }
+
+    @Test
+    fun artistsWrittenDifferentlyAreTheSame() {
+        fun fits(wanted: List<String>, artist: String, length: Int = 0) =
+            SongMatch.best(WantedSong("Song", wanted, length), listOf(song("Song", artist, 200, "x"))) != null
+        assertTrue(fits(listOf("AC/DC"), "ACDC"))
+        assertTrue(fits(listOf("P!nk"), "Pink"))
+        assertTrue(fits(listOf("Ke\$ha"), "Kesha"))
+        assertTrue(fits(listOf("Beatles"), "The Beatles"))
+        assertTrue(fits(listOf("Corey Taylor"), "Falling In Reverse • Corey Taylor"))
+        assertTrue(fits(listOf("AC/DC"), "ACDC • Someone"))
+        assertTrue(fits(listOf("Motörhead"), "Motorhead"))
+        // Names that can't be compared (another alphabet, no artist tag): the length decides.
+        assertTrue(fits(listOf("Кино"), "Kino", 200))
+        assertFalse(fits(listOf("Кино"), "Kino", 150))
+        assertTrue(fits(listOf("Skillet"), "Unknown artist", 200))
+        assertFalse(fits(listOf("Skillet"), "Unknown artist", 150))
+        assertFalse(fits(listOf("Skillet"), "Various Artists"))
     }
 
     @Test
